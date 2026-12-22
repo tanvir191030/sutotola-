@@ -1,0 +1,311 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --font-sans: var(--font-poppins), var(--font-hind-siliguri), "Hind Siliguri", system-ui, sans-serif;
+}
+
+/* ============================================================================
+ * Editorial Flat Palette & 3-Mode Campus Lighting (Inspired by Badamtola)
+ * ============================================================================ */
+
+:root,
+[data-light="day"] {
+  --sky: #cfe6ec;
+  --sky-bottom: #e5f3f5;
+  --bg: #ffffff;
+  --paper: #f6f8f7;
+  --raised: #f1f4f2;
+  --press: #e5eae7;
+  --line-soft: #e3e8e5;
+  --text: #18201d;
+  --second: #525f5a;
+  --muted: #687570;
+  --accent: #1d6b4a;
+  --accent-press: #155539;
+  --on-accent: #ffffff;
+  --danger: #b3261e;
+  --verified: #1673b1;
+  --label: #ffffff;
+  --top-pill: rgba(255, 255, 255, 0.92);
+  --lift: 0 6px 22px rgba(16, 34, 48, 0.14);
+  --lift-lg: 0 18px 48px rgba(16, 34, 48, 0.22);
+  --backdrop: rgba(10, 16, 14, 0.52);
+  --road: #485058;
+}
+
+[data-light="evening"] {
+  --sky: #f4c6a4;
+  --sky-bottom: #fbe1c8;
+  --bg: #ffffff;
+  --paper: #faf6f2;
+  --raised: #f3eee9;
+  --press: #e8e1da;
+  --line-soft: #e7dfd8;
+  --text: #1f1b18;
+  --second: #5b524b;
+  --muted: #72675f;
+  --accent: #1d6b4a;
+  --accent-press: #155539;
+  --on-accent: #ffffff;
+  --danger: #b3261e;
+  --verified: #1673b1;
+  --label: #fffdf9;
+  --top-pill: rgba(255, 251, 246, 0.92);
+  --lift: 0 6px 22px rgba(48, 22, 10, 0.16);
+  --lift-lg: 0 18px 48px rgba(48, 22, 10, 0.24);
+  --backdrop: rgba(22, 14, 10, 0.56);
+  --road: #4d4750;
+}
+
+[data-light="night"] {
+  --sky: #17223a;
+  --sky-bottom: #21304f;
+  --bg: #141a18;
+  --paper: #101614;
+  --raised: #1e2623;
+  --press: #2a3430;
+  --line-soft: #26302c;
+  --text: #f4f7f6;
+  --second: #b7c4be;
+  --muted: #8f9e98;
+  --accent: #22795a;
+  --accent-press: #1b644a;
+  --on-accent: #ffffff;
+  --danger: #f0837b;
+  --verified: #6cb8ee;
+  --label: #253356;
+  --top-pill: rgba(39, 53, 88, 0.96);
+  --lift: 0 6px 24px rgba(4, 8, 20, 0.48);
+  --lift-lg: 0 22px 54px rgba(2, 6, 18, 0.68);
+  --backdrop: rgba(4, 8, 18, 0.68);
+  --road: #24293a;
+}
+
+/* Smooth CSS View Transitions when cycling Day -> Evening -> Night */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.35s;
+  animation-timing-function: ease;
+}
+
+html,
+body {
+  background-color: var(--sky);
+  color: var(--text);
+  font-family: var(--font-poppins), var(--font-hind-siliguri), "Hind Siliguri", system-ui, sans-serif;
+  letter-spacing: 0;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+/* Soft Sky Halo so Hero Text Floats Effortlessly Over Sky Without Heavy Cards */
+.sky-halo {
+  text-shadow:
+    0 0 14px var(--sky),
+    0 0 28px var(--sky);
+}
+
+/* Editorial Elevated Card Surface */
+.editorial-card {
+  background-color: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line-soft);
+  box-shadow: var(--lift);
+}
+
+.editorial-pill {
+  background-color: var(--label);
+  color: var(--text);
+  border: 1px solid var(--line-soft);
+  box-shadow: var(--lift);
+}
+
+.top-pill {
+  background-color: var(--top-pill);
+  color: var(--text);
+  border: 1px solid var(--line-soft);
+  box-shadow: var(--lift);
+  backdrop-filter: blur(8px);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================================
+ * GPU-Composited Campus & Chat Animations
+ * ============================================================================ */
+
+@keyframes stCloudFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(34px, -3px, 0);
+  }
+}
+
+@keyframes stBirdGlide {
+  0% {
+    transform: translate3d(-120px, 0, 0);
+    opacity: 0;
+  }
+  10% {
+    opacity: 0.85;
+  }
+  90% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(1560px, -24px, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes stStarTwinkle {
+  0%, 100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes stLeafSway {
+  0%, 100% {
+    transform: rotate(-1.2deg);
+  }
+  50% {
+    transform: rotate(1.4deg);
+  }
+}
+
+@keyframes stPetalFall {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.85;
+  }
+  85% {
+    opacity: 0.7;
+  }
+  100% {
+    transform: translate3d(-44px, 110px, 0) rotate(160deg);
+    opacity: 0;
+  }
+}
+
+@keyframes stRiseIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes stBubbleIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes stTypingDot {
+  0%, 80%, 100% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0.35;
+  }
+  40% {
+    transform: translate3d(0, -4px, 0);
+    opacity: 1;
+  }
+}
+
+@keyframes stRadarRing {
+  0% {
+    transform: scale(0.5);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(1.75);
+    opacity: 0;
+  }
+}
+
+.animate-cloud {
+  animation: stCloudFloat var(--dur, 28s) ease-in-out var(--delay, 0s) infinite;
+}
+
+.animate-bird {
+  animation: stBirdGlide var(--dur, 36s) linear var(--delay, 0s) infinite;
+}
+
+.animate-star {
+  animation: stStarTwinkle var(--dur, 4s) ease-in-out var(--delay, 0s) infinite;
+}
+
+.animate-leaf {
+  transform-box: fill-box;
+  transform-origin: bottom center;
+  animation: stLeafSway var(--dur, 6.5s) ease-in-out var(--delay, 0s) infinite;
+}
+
+.animate-petal {
+  animation: stPetalFall var(--dur, 9s) ease-in-out var(--delay, 0s) infinite;
+}
+
+.animate-rise {
+  animation: stRiseIn 420ms cubic-bezier(0.22, 1, 0.36, 1) var(--delay, 0ms) both;
+}
+
+.animate-bubble {
+  animation: stBubbleIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-typing-dot {
+  animation: stTypingDot 1.2s ease-in-out var(--dot-delay, 0s) infinite;
+}
+
+.animate-radar {
+  animation: stRadarRing 2.4s cubic-bezier(0.16, 1, 0.3, 1) var(--radar-delay, 0s) infinite;
+}
+
+.chat-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(120, 130, 126, 0.3) transparent;
+}
+.chat-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.chat-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.chat-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(120, 130, 126, 0.3);
+  border-radius: 9999px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-cloud,
+  .animate-bird,
+  .animate-star,
+  .animate-leaf,
+  .animate-petal,
+  .animate-rise,
+  .animate-bubble,
+  .animate-typing-dot,
+  .animate-radar {
+    animation: none !important;
+  }
+}

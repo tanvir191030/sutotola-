@@ -1,0 +1,708 @@
+'use client';
+
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowUp,
+  BadgeCheck,
+  Bike,
+  BookOpen,
+  CheckCircle2,
+  Coffee,
+  MoreVertical,
+  SkipForward,
+  SlidersHorizontal,
+  UserX,
+  X,
+} from 'lucide-react';
+import { ButexCampusScene } from '@/components/campus/ButexCampusScene';
+import { ChatBackgroundCanvas } from '@/components/chat/ChatBackgroundCanvas';
+import { ThemeGrid } from '@/components/chat/ChatBackgroundPicker';
+import { ReportModal } from '@/components/chat/ReportModal';
+import { TopBar } from '@/components/landing/TopBar';
+import { useTheme } from '@/components/providers/ThemeProvider';
+import type { ChatToast, EphemeralChatMessage } from '@/hooks/useAnonymousChat';
+import {
+  DEFAULT_CHAT_BG,
+  getChatBackgroundPreset,
+  readSavedChatBackground,
+  saveChatBackground,
+  type ChatBackgroundId,
+} from '@/lib/chat/backgrounds';
+import { BN_COPY, CAMPUS_PERSONAS, toBengaliDigits } from '@/lib/i18n/bn';
+import { MAX_MESSAGE_CHARS } from '@/lib/securityFilter';
+
+export type PeerTier = 'verified' | 'guest';
+
+interface ChatScreenProps {
+  peerTier: PeerTier;
+  peerSeed?: string;
+  messages: EphemeralChatMessage[];
+  peerTyping: boolean;
+  peerDisconnected: boolean;
+  toast: ChatToast | null;
+  isPreviewMode: boolean;
+  onSendMessage: (text: string) => Promise<boolean>;
+  onTypingChange: (isTyping: boolean) => void;
+  onShowToast: (message: string, tone?: 'warning' | 'success') => void;
+  onDismissToast: () => void;
+  onNextStranger: () => void;
+  onEndChat: () => void;
+  onReportPeer: (reasonId: string) => void;
+  onPreviewToggleTyping?: () => void;
+  onPreviewToggleDisconnect?: () => void;
+  onPreviewTogglePeerTier?: () => void;
+}
+
+function hashSeed(str: string): number {
+  let h = 0;
+  for (let i = 0; i < str.length; i++) {
+    h = (h * 31 + str.charCodeAt(i)) | 0;
+  }
+  return Math.abs(h);
+}
+
+const AVATAR_COLORS = ['#9bb8d3', '#b85a35', '#2e7d5b', '#7b68ae', '#c07a2c'];
+
+function PersonaAvatar({
+  seedIndex,
+  size = 'md',
+  away = false,
+}: {
+  seedIndex: number;
+  size?: 'sm' | 'md' | 'lg';
+  away?: boolean;
+}) {
+  const color = AVATAR_COLORS[seedIndex % AVATAR_COLORS.length];
+  const Icon = [Bike, Coffee, BookOpen][seedIndex % 3];
+  const dims =
+    size === 'lg'
+      ? 'h-16 w-16'
+      : size === 'sm'
+        ? 'h-9 w-9'
+        : 'h-10 w-10';
+  const iconDims =
+    size === 'lg' ? 'h-7 w-7' : size === 'sm' ? 'h-4.5 w-4.5' : 'h-5 w-5';
+
+  return (
+    <div
+      className={`flex shrink-0 items-center justify-center rounded-full text-white transition-opacity ${dims} ${
+        away ? 'opacity-40' : 'opacity-100'
+      }`}
+      style={{ backgroundColor: color }}
+      aria-hidden="true"
+    >
+      <Icon className={iconDims} />
+    </div>
+  );
+}
+
+export function ChatScreen({
+  peerTier,
+  peerSeed = 'peer-1',
+  messages,
+  peerTyping,
+  peerDisconnected,
+  toast,
+  isPreviewMode,
+  onSendMessage,
+  onTypingChange,
+  onShowToast,
+  onDismissToast,
+  onNextStranger,
+  onEndChat,
+  onReportPeer,
+  onPreviewToggleTyping,
+  onPreviewToggleDisconnect,
+  onPreviewTogglePeerTier,
+}: ChatScreenProps) {
+  const { light } = useTheme();
+  const isNight = light === 'night';
+
+  const [backgroundId, setBackgroundId] = useState<ChatBackgroundId>(DEFAULT_CHAT_BG);
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [leaveArmed, setLeaveArmed] = useState(false);
+  const [inputText, setInputText] = useState('');
+  const [showDemoControls, setShowDemoControls] = useState(false);
+
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const leaveArmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const typingStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const peerSeedNum = useMemo(() => hashSeed(peerSeed), [peerSeed]);
+  const peerPersona = CAMPUS_PERSONAS[peerSeedNum % CAMPUS_PERSONAS.length];
+  const selfPersona = CAMPUS_PERSONAS[(peerSeedNum + 3) % CAMPUS_PERSONAS.length];
+
+  const activePreset = getChatBackgroundPreset(backgroundId);
+  const chatAccent = isNight ? activePreset.accentNight : activePreset.accentDay;
+
+  useEffect(() => {
+    setBackgroundId(readSavedChatBackground());
+  }, []);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages, peerTyping, peerDisconnected]);
+
+  useEffect(() => {
+    return () => {
+      if (leaveArmTimerRef.current) clearTimeout(leaveArmTimerRef.current);
+      if (typingStopTimerRef.current) clearTimeout(typingStopTimerRef.current);
+    };
+  }, []);
+
+  function handleSelectBackground(id: ChatBackgroundId) {
+    setBackgroundId(id);
+    saveChatBackground(id);
+  }
+
+  function handleLeaveTap() {
+    if (leaveArmed || peerDisconnected) {
+      if (leaveArmTimerRef.current) clearTimeout(leaveArmTimerRef.current);
+      setLeaveArmed(false);
+      onEndChat();
+      return;
+    }
+    setLeaveArmed(true);
+    if (leaveArmTimerRef.current) clearTimeout(leaveArmTimerRef.current);
+    leaveArmTimerRef.current = setTimeout(() => setLeaveArmed(false), 3000);
+  }
+
+  function handleInputChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
+    const val = e.target.value;
+    const chars = [...val];
+    if (chars.length > MAX_MESSAGE_CHARS) {
+      setInputText(chars.slice(0, MAX_MESSAGE_CHARS).join(''));
+      onShowToast(BN_COPY.guards.tooLong, 'warning');
+      return;
+    }
+    setInputText(val);
+
+    if (val.trim().length > 0) {
+      onTypingChange(true);
+      if (typingStopTimerRef.current) clearTimeout(typingStopTimerRef.current);
+      typingStopTimerRef.current = setTimeout(() => onTypingChange(false), 2200);
+    } else {
+      onTypingChange(false);
+    }
+
+    const el = textareaRef.current;
+    if (el) {
+      el.style.height = 'auto';
+      el.style.height = `${Math.min(el.scrollHeight, 96)}px`;
+      el.style.overflowY = el.scrollHeight > 96 ? 'auto' : 'hidden';
+    }
+  }
+
+  function handlePaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
+    if (e.clipboardData.files && e.clipboardData.files.length > 0) {
+      e.preventDefault();
+      onShowToast(BN_COPY.guards.mediaBlocked, 'warning');
+    }
+  }
+
+  async function handleSubmit(e?: React.FormEvent) {
+    if (e) e.preventDefault();
+    if (peerDisconnected || inputText.trim().length === 0) return;
+
+    const sent = await onSendMessage(inputText);
+    if (sent) {
+      setInputText('');
+      if (typingStopTimerRef.current) clearTimeout(typingStopTimerRef.current);
+      onTypingChange(false);
+      if (textareaRef.current) {
+        textareaRef.current.style.height = 'auto';
+        textareaRef.current.style.overflowY = 'hidden';
+      }
+    }
+  }
+
+  function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      void handleSubmit();
+    }
+  }
+
+  function handleBlockPeer() {
+    setMobileSheetOpen(false);
+    onShowToast('ব্যবহারকারীকে ব্লক করে নতুন সঙ্গীর খোঁজ করা হচ্ছে।', 'success');
+    onNextStranger();
+  }
+
+  const charCount = [...inputText].length;
+
+  /** Shared "Ke ke ache" + "Theme" content used in Desktop Sidebar AND Mobile Dialog */
+  const sidebarContent = (
+    <div className="flex flex-col gap-5">
+      {/* Participants Section ("কে কে আছে") */}
+      <div>
+        <h2 className="mb-3 text-[15px] font-semibold text-[var(--text)]">
+          {BN_COPY.chat.sidebarWhoTitle}
+        </h2>
+        <div className="space-y-3.5">
+          {/* Partner Row */}
+          <div className="space-y-2.5">
+            <div className="flex items-center gap-3">
+              <PersonaAvatar seedIndex={peerSeedNum} away={peerDisconnected} />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1">
+                  <span className="truncate text-sm font-semibold text-[var(--text)]">
+                    {peerPersona}
+                  </span>
+                  {peerTier === 'verified' && (
+                    <BadgeCheck
+                      className="h-4 w-4 shrink-0 text-[var(--verified)]"
+                      aria-label={BN_COPY.header.verifiedBadge}
+                    />
+                  )}
+                </div>
+                <p className="text-xs text-[var(--second)]">
+                  {peerDisconnected
+                    ? BN_COPY.chat.statusAway
+                    : peerTier === 'verified'
+                      ? BN_COPY.header.verifiedBadge
+                      : BN_COPY.header.guestBadge}
+                </p>
+              </div>
+            </div>
+
+            {/* Clean Report / Block Pills (Badamtola style) */}
+            <div className="flex items-center gap-2 pl-[52px]">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileSheetOpen(false);
+                  setReportOpen(true);
+                }}
+                className="cursor-pointer rounded-[10px] bg-[var(--raised)] px-3 py-1.5 text-xs font-medium text-[var(--text)] transition hover:bg-[var(--press)]"
+              >
+                {BN_COPY.chat.reportButton}
+              </button>
+              <button
+                type="button"
+                onClick={handleBlockPeer}
+                className="cursor-pointer rounded-[10px] bg-[var(--raised)] px-3 py-1.5 text-xs font-medium text-[var(--text)] transition hover:bg-[var(--press)]"
+              >
+                {BN_COPY.chat.blockButton}
+              </button>
+            </div>
+          </div>
+
+          {/* Self Row */}
+          <div className="flex items-center gap-3">
+            <PersonaAvatar seedIndex={peerSeedNum + 1} />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-semibold text-[var(--text)]">{selfPersona}</p>
+              <p className="text-xs text-[var(--second)]">{BN_COPY.chat.youSubLabel}</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="h-px bg-[var(--line-soft)]" />
+
+      {/* 3×2 Illustrated Theme Picker ("থিম") */}
+      <div>
+        <h2 className="mb-3 text-[15px] font-semibold text-[var(--text)]">
+          {BN_COPY.chat.sidebarThemeTitle}
+        </h2>
+        <ThemeGrid activeId={backgroundId} onSelect={handleSelectBackground} />
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="fixed inset-0 flex h-[100dvh] max-h-[100dvh] flex-col overflow-hidden">
+      {/* Desktop Scenic BUTEX Campus Backdrop (hidden on mobile full-bleed chat) */}
+      <div className="hidden md:block">
+        <ButexCampusScene dimmed />
+      </div>
+
+      {/* Desktop Top Bar (hidden on mobile full-bleed chat just like Badamtola) */}
+      <TopBar className="hidden md:flex" />
+
+      {/* Main Responsive Chat Stage: Full-Bleed on Mobile, Floating 2-Column Card on Desktop */}
+      <div className="relative z-10 flex flex-1 min-h-0 items-center justify-center md:px-6 md:pt-3 md:pb-5">
+        <div
+          className="flex h-full w-full overflow-hidden bg-[var(--bg)] md:h-[min(47rem,100%)] md:w-[min(62rem,100%)] md:rounded-[20px] md:border md:border-[var(--line-soft)]"
+          style={{ boxShadow: 'var(--lift-lg)' }}
+        >
+          {/* =============================================================== */}
+          {/* DESKTOP LEFT SIDEBAR ("কে কে আছে" + 3×2 "থিম" Grid)             */}
+          {/* =============================================================== */}
+          <aside className="hidden w-[17.5rem] shrink-0 overflow-y-auto border-r border-[var(--line-soft)] bg-[var(--bg)] p-5 md:block">
+            {sidebarContent}
+          </aside>
+
+          {/* =============================================================== */}
+          {/* RIGHT CHAT PANE (Full Width on Mobile `100dvh`)                 */}
+          {/* =============================================================== */}
+          <section className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+            {/* Editorial Bottom-Masked Chat Wallpaper */}
+            <ChatBackgroundCanvas backgroundId={backgroundId} />
+
+            {/* Chat Top Bar (`60px` mobile / `64px` desktop) */}
+            <header className="relative z-20 flex h-[60px] shrink-0 items-center justify-between gap-2 border-b border-[var(--line-soft)] bg-[var(--bg)]/94 px-3 backdrop-blur-sm md:h-16 md:px-4">
+              <div className="flex min-w-0 items-center gap-2">
+                {/* 2-Tap Armed Leave Button (`←` -> `বের হবে?`) */}
+                <button
+                  type="button"
+                  onClick={handleLeaveTap}
+                  aria-label="আড্ডা ছেড়ে যান"
+                  className={`inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-[10px] px-2.5 text-xs font-semibold transition ${
+                    leaveArmed
+                      ? 'bg-[var(--text)] text-[var(--bg)]'
+                      : 'text-[var(--text)] hover:bg-[var(--raised)]'
+                  }`}
+                >
+                  <ArrowLeft className="h-4.5 w-4.5 shrink-0" />
+                  {leaveArmed && <span className="whitespace-nowrap">{BN_COPY.chat.leaveArmLabel}</span>}
+                </button>
+
+                {/* Partner Avatar + Name + Verified Badge (Tappable on mobile to open Theme/Report modal) */}
+                <button
+                  type="button"
+                  onClick={() => setMobileSheetOpen(true)}
+                  className="flex min-w-0 cursor-pointer items-center gap-2.5 rounded-xl py-1 pr-2 text-left transition hover:bg-[var(--raised)]/60 md:pointer-events-none"
+                >
+                  <PersonaAvatar seedIndex={peerSeedNum} size="sm" away={peerDisconnected} />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1">
+                      <span className="truncate text-sm font-semibold leading-tight text-[var(--text)]">
+                        {peerPersona}
+                      </span>
+                      {peerTier === 'verified' && (
+                        <BadgeCheck
+                          className="h-4 w-4 shrink-0 text-[var(--verified)]"
+                          aria-label={BN_COPY.header.verifiedBadge}
+                        />
+                      )}
+                    </div>
+                    <p className="truncate text-[11.5px] leading-tight text-[var(--second)]">
+                      {peerDisconnected
+                        ? BN_COPY.chat.statusAway
+                        : peerTyping
+                          ? BN_COPY.chat.statusTyping
+                          : peerTier === 'verified'
+                            ? BN_COPY.header.verifiedBadge
+                            : BN_COPY.header.guestBadge}
+                    </p>
+                  </div>
+                </button>
+              </div>
+
+              {/* Right Chat Actions: Mobile Menu (⋮) + Next Pill */}
+              <div className="flex shrink-0 items-center gap-1.5">
+                {isPreviewMode && (
+                  <button
+                    type="button"
+                    onClick={() => setShowDemoControls((v) => !v)}
+                    title={BN_COPY.chat.demoBarToggle}
+                    className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-[10px] bg-[var(--raised)] px-2.5 text-[11px] font-medium text-[var(--second)] transition hover:text-[var(--text)]"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">{BN_COPY.chat.demoBarToggle}</span>
+                  </button>
+                )}
+
+                {/* Mobile Theme / Report / Block Trigger (⋮) */}
+                <button
+                  type="button"
+                  onClick={() => setMobileSheetOpen(true)}
+                  aria-label={BN_COPY.chat.menuAria}
+                  className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-[10px] text-[var(--text)] transition hover:bg-[var(--raised)] md:hidden"
+                >
+                  <MoreVertical className="h-4.5 w-4.5" />
+                </button>
+
+                {/* Next Stranger Pill ("পরের জন") */}
+                <button
+                  type="button"
+                  onClick={onNextStranger}
+                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[10px] bg-[var(--raised)] px-3 text-xs font-semibold text-[var(--text)] transition hover:bg-[var(--press)] active:scale-[0.97] sm:px-3.5 sm:text-[13px]"
+                >
+                  <SkipForward className="hidden h-3.5 w-3.5 sm:inline" />
+                  <span>{BN_COPY.chat.nextButton}</span>
+                </button>
+              </div>
+            </header>
+
+            {/* Discreet Preview Controls Strip (Only visible when Supabase Realtime keys aren't set yet) */}
+            {isPreviewMode && showDemoControls && (
+              <div className="relative z-20 flex flex-wrap items-center justify-end gap-1.5 border-b border-[var(--line-soft)] bg-[var(--bg)]/90 px-3 py-1.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={onPreviewToggleTyping}
+                  className="cursor-pointer rounded-lg bg-[var(--raised)] px-2.5 py-1 font-medium text-[var(--text)] hover:bg-[var(--press)]"
+                >
+                  {BN_COPY.chat.demoTriggerTyping}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onShowToast(BN_COPY.guards.phoneBlocked, 'warning')}
+                  className="cursor-pointer rounded-lg bg-[var(--raised)] px-2.5 py-1 font-medium text-[var(--text)] hover:bg-[var(--press)]"
+                >
+                  {BN_COPY.chat.demoTriggerWarning}
+                </button>
+                <button
+                  type="button"
+                  onClick={onPreviewToggleDisconnect}
+                  className="cursor-pointer rounded-lg bg-[var(--raised)] px-2.5 py-1 font-medium text-[var(--text)] hover:bg-[var(--press)]"
+                >
+                  {BN_COPY.chat.demoTriggerDisconnect}
+                </button>
+                <button
+                  type="button"
+                  onClick={onPreviewTogglePeerTier}
+                  className="cursor-pointer rounded-lg bg-[var(--raised)] px-2.5 py-1 font-medium text-[var(--text)] hover:bg-[var(--press)]"
+                >
+                  {BN_COPY.chat.demoTogglePeerTier}
+                </button>
+              </div>
+            )}
+
+            {/* Scrollable Message Feed */}
+            <main className="chat-scroll relative z-10 flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 py-4 sm:px-5">
+              <div className="mx-auto flex max-w-2xl flex-col gap-2.5 pb-2">
+                {/* Badamtola-Style Centered Intro Header */}
+                <div className="my-3 flex flex-col items-center text-center">
+                  <PersonaAvatar seedIndex={peerSeedNum} size="lg" away={peerDisconnected} />
+                  <div className="mt-2.5 flex items-center gap-1">
+                    <span className="text-base font-semibold text-[var(--text)]">
+                      {peerPersona}
+                    </span>
+                    {peerTier === 'verified' && (
+                      <BadgeCheck className="h-4.5 w-4.5 text-[var(--verified)]" />
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-xs text-[var(--second)]">
+                    তুমি <span className="font-medium text-[var(--text)]">{selfPersona}</span>
+                  </p>
+                  <p className="mt-1.5 text-[11.5px] text-[var(--muted)]">
+                    {BN_COPY.chat.introFootnote}
+                  </p>
+                </div>
+
+                {/* Message Bubbles */}
+                {messages.map((msg) => {
+                  const isSelf = msg.sender === 'self';
+                  return (
+                    <div
+                      key={msg.id}
+                      className={`animate-bubble flex flex-col ${
+                        isSelf ? 'items-end' : 'items-start'
+                      }`}
+                    >
+                      <div
+                        className={`max-w-[82%] px-3.5 py-2.5 text-[15px] leading-[1.6] sm:max-w-[74%] ${
+                          isSelf
+                            ? 'rounded-[20px] rounded-br-[6px] text-white shadow-xs'
+                            : 'rounded-[20px] rounded-bl-[6px] border border-[var(--line-soft)] bg-[var(--bg)] text-[var(--text)] shadow-xs'
+                        }`}
+                        style={isSelf ? { backgroundColor: chatAccent } : undefined}
+                      >
+                        <p className="break-words whitespace-pre-wrap">{msg.text}</p>
+                        <span
+                          className={`mt-1 block text-right text-[10px] tabular-nums ${
+                            isSelf ? 'text-white/75' : 'text-[var(--muted)]'
+                          }`}
+                        >
+                          {msg.timeBn}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {/* Typing Indicator Bubble ("লিখছে...") */}
+                {peerTyping && !peerDisconnected && (
+                  <div className="animate-bubble flex items-start">
+                    <div className="inline-flex items-center gap-2 rounded-[20px] rounded-bl-[6px] border border-[var(--line-soft)] bg-[var(--bg)] px-3.5 py-2.5 shadow-xs">
+                      <span className="text-xs font-medium text-[var(--second)]">
+                        {BN_COPY.chat.typingIndicator}
+                      </span>
+                      <span className="inline-flex items-center gap-1" aria-hidden="true">
+                        <span
+                          className="animate-typing-dot h-1.5 w-1.5 rounded-full bg-[var(--accent)]"
+                          style={{ '--dot-delay': '0s' } as React.CSSProperties}
+                        />
+                        <span
+                          className="animate-typing-dot h-1.5 w-1.5 rounded-full bg-[var(--accent)]"
+                          style={{ '--dot-delay': '0.18s' } as React.CSSProperties}
+                        />
+                        <span
+                          className="animate-typing-dot h-1.5 w-1.5 rounded-full bg-[var(--accent)]"
+                          style={{ '--dot-delay': '0.36s' } as React.CSSProperties}
+                        />
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Peer Disconnected Notice */}
+                {peerDisconnected && (
+                  <div className="animate-bubble my-4 flex justify-center">
+                    <div className="editorial-card flex w-full max-w-sm flex-col items-center rounded-[20px] p-5 text-center">
+                      <div className="mb-2.5 flex h-10 w-10 items-center justify-center rounded-full bg-[var(--raised)] text-[var(--danger)]">
+                        <UserX className="h-5 w-5" />
+                      </div>
+                      <p className="text-sm font-semibold text-[var(--text)]">
+                        {BN_COPY.chat.disconnectedNotice}
+                      </p>
+                      <p className="mt-1 text-xs leading-relaxed text-[var(--second)]">
+                        {BN_COPY.chat.disconnectedSub}
+                      </p>
+                      <div className="mt-4 grid w-full grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={onNextStranger}
+                          className="h-10 cursor-pointer rounded-[12px] bg-[var(--accent)] px-3 text-xs font-semibold text-white transition hover:bg-[var(--accent-press)]"
+                        >
+                          {BN_COPY.chat.nextButton}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={onEndChat}
+                          className="h-10 cursor-pointer rounded-[12px] bg-[var(--raised)] px-3 text-xs font-semibold text-[var(--text)] transition hover:bg-[var(--press)]"
+                        >
+                          {BN_COPY.chat.backHomeButton}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div ref={messagesEndRef} />
+              </div>
+            </main>
+
+            {/* Bottom Floating Pill Composer + Inline Bengali Security Toast */}
+            <footer className="relative z-20 shrink-0 px-3 pt-1.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-4 sm:pb-4">
+              <div className="mx-auto max-w-2xl space-y-2">
+                {toast && (
+                  <div
+                    role="alert"
+                    className={`animate-bubble flex items-start justify-between gap-2 rounded-[14px] border px-3.5 py-2.5 text-xs font-medium leading-relaxed shadow-md ${
+                      toast.tone === 'warning'
+                        ? 'border-amber-500/35 bg-amber-50 text-amber-950 dark:bg-amber-950/90 dark:text-amber-100'
+                        : 'border-emerald-500/35 bg-emerald-50 text-emerald-950 dark:bg-emerald-950/90 dark:text-emerald-100'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2">
+                      {toast.tone === 'warning' ? (
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-300" />
+                      ) : (
+                        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-300" />
+                      )}
+                      <span>{toast.message}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onDismissToast}
+                      aria-label="বন্ধ করুন"
+                      className="shrink-0 cursor-pointer p-0.5 opacity-70 hover:opacity-100"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {/* Badamtola-Style Floating Pill Composer (Strictly Text-Only) */}
+                <form
+                  onSubmit={(e) => void handleSubmit(e)}
+                  className="flex items-end gap-2 rounded-[26px] border border-[var(--line-soft)] bg-[var(--raised)] py-1.5 pr-1.5 pl-4 shadow-xs"
+                >
+                  <div className="relative flex-1">
+                    <textarea
+                      ref={textareaRef}
+                      rows={1}
+                      maxLength={MAX_MESSAGE_CHARS}
+                      disabled={peerDisconnected}
+                      value={inputText}
+                      onChange={handleInputChange}
+                      onKeyDown={handleKeyDown}
+                      onPaste={handlePaste}
+                      placeholder={
+                        peerDisconnected
+                          ? BN_COPY.chat.disconnectedNotice
+                          : BN_COPY.chat.inputPlaceholder
+                      }
+                      className="chat-scroll block max-h-24 min-h-[36px] w-full resize-none overflow-y-hidden bg-transparent py-1.5 pr-12 text-[15px] leading-[1.45] text-[var(--text)] outline-none placeholder:text-[var(--muted)] disabled:cursor-not-allowed disabled:opacity-55"
+                    />
+                    <span
+                      className={`pointer-events-none absolute right-1 bottom-2 text-[10.5px] tabular-nums ${
+                        charCount >= MAX_MESSAGE_CHARS
+                          ? 'font-bold text-[var(--danger)]'
+                          : 'text-[var(--muted)]'
+                      }`}
+                    >
+                      {BN_COPY.chat.charCounterTemplate.replace(
+                        '{current}',
+                        toBengaliDigits(charCount)
+                      )}
+                    </span>
+                  </div>
+
+                  {/* Circular ArrowUp Send Button (↑) */}
+                  <button
+                    type="submit"
+                    aria-label={BN_COPY.chat.sendAria}
+                    disabled={peerDisconnected || inputText.trim().length === 0}
+                    className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-white transition hover:brightness-110 active:scale-[0.95] disabled:cursor-not-allowed disabled:opacity-35"
+                    style={{ backgroundColor: chatAccent }}
+                  >
+                    <ArrowUp className="h-5 w-5" />
+                  </button>
+                </form>
+              </div>
+            </footer>
+          </section>
+        </div>
+      </div>
+
+      {/* ================================================================= */}
+      {/* MOBILE INFO + 3×2 THEME MODAL (Exact Badamtola Mobile Sheet!)     */}
+      {/* ================================================================= */}
+      {mobileSheetOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={BN_COPY.chat.menuAria}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 md:hidden"
+          style={{ backgroundColor: 'var(--backdrop)' }}
+          onClick={() => setMobileSheetOpen(false)}
+        >
+          <div
+            className="editorial-card animate-bubble relative max-h-[85dvh] w-full max-w-[23.5rem] overflow-y-auto rounded-[20px] p-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setMobileSheetOpen(false)}
+              aria-label={BN_COPY.entryModal.closeAria}
+              className="absolute top-4 right-4 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-[var(--raised)] text-[var(--second)] hover:text-[var(--text)]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            {sidebarContent}
+          </div>
+        </div>
+      )}
+
+      {/* Report Confirmation Modal */}
+      <ReportModal
+        open={reportOpen}
+        peerName={peerPersona}
+        onConfirm={(reason) => {
+          setReportOpen(false);
+          onReportPeer(reason);
+        }}
+        onClose={() => setReportOpen(false)}
+      />
+    </div>
+  );
+}
