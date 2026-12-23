@@ -30,15 +30,20 @@ export function TopBar({ className = '' }: TopBarProps) {
     <header
       className={`relative z-20 flex w-full items-center justify-between px-4 pt-3.5 sm:px-6 sm:pt-4 ${className}`}
     >
-      {/* Left: Brand Logo + Wordmark (Badamtola editorial style) */}
+      {/* Left: Brand Logo + Wordmark + Subtle Creator Credit */}
       <Link
         href="/"
         className="group inline-flex items-center gap-2.5 rounded-xl py-1 pr-2 transition hover:opacity-90"
       >
         <SutotolaLogo size={38} className="shrink-0 transition-transform duration-300 group-hover:scale-105" />
-        <span className="sky-halo text-[1.15rem] font-semibold tracking-tight text-[var(--text)] sm:text-[1.25rem]">
-          {BN_COPY.header.brandName}
-        </span>
+        <div className="flex flex-col leading-none">
+          <span className="sky-halo text-[1.15rem] font-semibold tracking-tight text-[var(--text)] sm:text-[1.25rem]">
+            {BN_COPY.header.brandName}
+          </span>
+          <span className="sky-halo mt-0.5 text-[9.5px] font-medium tracking-[0.04em] text-[var(--second)]/85 sm:text-[10px]">
+            crafted by Tanvir
+          </span>
+        </div>
       </Link>
 
       {/* Right: Subtle About link + 3-mode Day/Evening/Night Pill */}

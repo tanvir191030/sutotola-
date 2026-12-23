@@ -50,6 +50,83 @@ export const CAMPUS_PERSONAS: readonly string[] = [
   'মাঠের ঘাসফড়িং',
 ];
 
+export type MoodId = 'any' | 'tong' | 'field' | 'lab';
+
+export const MOOD_LABELS_BN: Record<MoodId, string> = {
+  any: 'সব মুড',
+  tong: 'চায়ের টং',
+  field: 'মাঠের বিকেল',
+  lab: 'রাতের পড়া',
+};
+
+export const ICEBREAKERS_BY_MOOD: Record<MoodId, readonly string[]> = {
+  any: [
+    'টংয়ের মালাই চা নাকি ক্যান্টিনের সিঙ্গারা — কোনটা আগে?',
+    'আজকে ক্লাস কেমন গেল নাকি প্রক্সি দিয়েছো?',
+    'ক্যাম্পাসের কোন জায়গাটা তোমার সবচেয়ে প্রিয়?',
+    'টার্ম ফাইনালের পড়াশোনা কি শুরু হয়েছে নাকি এখনো "কাল থেকে"?',
+    'সকাল ৮টার ক্লাস নাকি রাত ২টার ল্যাব রিপোর্ট — কোনটা বেশি কষ্টের?',
+    'হলের খাবার নিয়ে একটা সৎ রিভিউ দাও তো!',
+  ],
+  tong: [
+    'দুধ চা নাকি লেবু চা — টংয়ে গিয়ে কোনটা অর্ডার দাও?',
+    'বিকেলে টংয়ে আড্ডা দিলে কতক্ষণ যে কেটে যায় টেরই পাওয়া যায় না!',
+    'চা খাওয়ার সময় বিস্কুট নাকি কেক — কোনটা ছাড়া চলেই না?',
+    'ক্যাম্পাসের কোন টংয়ের চা তোমার কাছে সেরা?',
+  ],
+  field: [
+    'বিকেলে বুটেক্স মাঠে বসে বাতাস খাওয়ার অনুভূতিটাই আলাদা, তাই না?',
+    'মাঠে খেলতে ভালো লাগে নাকি শুধু বসে আড্ডা দিতে?',
+    'বৃষ্টির দিনে ক্যাম্পাস মাঠ নাকি সন্ধ্যার রোদ — কোনটা বেশি সুন্দর?',
+    'আজকে ক্যাম্পাসে ছিলে নাকি বাসায়?',
+  ],
+  lab: [
+    'ল্যাব রিপোর্ট কতদূর? নাকি এখনো কভার পেজ বানানো বাকি?',
+    'রাত জেগে পড়ার সময় কফি নাকি গান — কোনটা বাঁচিয়ে রাখে?',
+    'কোন সাবজেক্টটা সবচেয়ে বেশি প্যারা দিচ্ছে এই সেমিস্টারে?',
+    'অ্যাসাইনমেন্ট কি নিজে লিখছো নাকি বন্ধুরটা দেখে?',
+  ],
+};
+
+export interface ThisOrThatQuestion {
+  id: string;
+  a: string;
+  b: string;
+}
+
+export const THIS_OR_THAT_QUESTIONS: readonly ThisOrThatQuestion[] = [
+  { id: 'tea', a: 'টংয়ের দুধ চা', b: 'লেবু চা' },
+  { id: 'class', a: 'সকাল ৮টার ক্লাস', b: 'বিকেল ৪টার ল্যাব' },
+  { id: 'seat', a: 'সামনের বেঞ্চ', b: 'ব্যাকবেঞ্চ' },
+  { id: 'weather', a: 'বৃষ্টিভেজা ক্যাম্পাস', b: 'শীতের সকাল' },
+  { id: 'study', a: 'রাত জেগে পড়া', b: 'ভোরবেলা পড়া' },
+  { id: 'snack', a: 'ক্যান্টিনের সিঙ্গারা', b: 'টংয়ের বান-চা' },
+  { id: 'vibe', a: 'মাঠের আড্ডা', b: 'রুমের নীরবতা' },
+  { id: 'exam', a: 'এক সপ্তাহ আগে প্রস্তুতি', b: 'পরীক্ষার আগের রাত' },
+];
+
+export interface TruthDareCard {
+  id: string;
+  kind: 'truth' | 'dare';
+  text: string;
+}
+
+export const TRUTH_DARE_DECK: readonly TruthDareCard[] = [
+  { id: 't1', kind: 'truth', text: 'শেষ কবে ক্লাসে গিয়েও কিছুই বুঝতে পারোনি?' },
+  { id: 't2', kind: 'truth', text: 'ক্যাম্পাসের সবচেয়ে মজার কোনো স্মৃতি বলো।' },
+  { id: 't3', kind: 'truth', text: 'অ্যাসাইনমেন্ট বা ল্যাব রিপোর্ট কি কখনো শেষ ১০ মিনিটে লিখেছো?' },
+  { id: 't4', kind: 'truth', text: 'সকাল ৮টার ক্লাসের জন্য সর্বোচ্চ কয়টা অ্যালার্ম দিয়েছো?' },
+  { id: 't5', kind: 'truth', text: 'তোমার মতে ক্যাম্পাসের সেরা খাবার কোনটা?' },
+  { id: 't6', kind: 'truth', text: 'ক্যাম্পাসে প্রথম দিনের কথা মনে আছে? কেমন লেগেছিল?' },
+  { id: 'd1', kind: 'dare', text: 'এখনই তোমার আশেপাশে থাকা ৩টা জিনিসের নাম বাংলায় লেখো!' },
+  { id: 'd2', kind: 'dare', text: 'আগামী ৩টা মেসেজ একদম সাধু ভাষায় (যেমন: করিতেছি, যাইতেছি) লেখো!' },
+  { id: 'd3', kind: 'dare', text: 'বুটেক্স ক্যাম্পাস নিয়ে ২ লাইনের একটা তাৎক্ষণিক ছড়া বানিয়ে পাঠাও!' },
+  { id: 'd4', kind: 'dare', text: 'শুধু ইমোজি ব্যবহার করে তোমার আজকের দিনটা বর্ণনা করো!' },
+  { id: 'd5', kind: 'dare', text: 'একটা দারুণ গানের ২ লাইন লিখে পাঠাও যেটা এখন মাথায় ঘুরছে।' },
+];
+
+export const QUICK_REACTIONS: readonly string[] = ['❤️', '😂', '👍', '🔥', '😮'];
+
 export const BN_COPY = {
   meta: {
     title: 'সুতোতলা — বুটেক্স ক্যাম্পাসের বেনামী আড্ডা',
@@ -91,10 +168,10 @@ export const BN_COPY = {
     subtitle: 'কোনো চ্যাট বা স্টুডেন্ট আইডি ডাটাবেসে সংরক্ষণ করা হয় না।',
     tabStudent: 'BUTEX স্টুডেন্ট',
     tabGuest: 'গেস্ট হিসেবে ঢুকো',
-    studentIdLabel: '১১ সংখ্যার BUTEX স্টুডেন্ট আইডি',
-    studentIdPlaceholder: 'যেমন: 20221101045',
-    studentIdHint: 'ফরম্যাট: বছর (৪) + ফ্যাকাল্টি (২) + বিভাগ (২) + রোল (৩)',
-    studentIdLengthTemplate: '{current}/১১',
+    studentIdLabel: 'BUTEX স্টুডেন্ট আইডি',
+    studentIdPlaceholder: 'যেমন: 22010501080 বা 20221101045',
+    studentIdHint: 'আপনার ৮ থেকে ১২ সংখ্যার BUTEX স্টুডেন্ট আইডি লিখুন',
+    studentIdLengthTemplate: '{current} সংখ্যা',
     campusCheckLabel: 'ক্যাম্পাস দ্রুত যাচাই (ঐচ্ছিক)',
     campusCheckQuestion: 'বুটেক্সের মূল ক্যাম্পাস ঢাকার কোন এলাকায়?',
     campusCheckOptions: [
@@ -134,6 +211,8 @@ export const BN_COPY = {
     seatWaiting: 'আসছে...',
     filterChipVerified: 'শুধু BUTEX স্টুডেন্ট',
     filterChipEveryone: 'সবার সাথে (গেস্টসহ)',
+    switchAnyMoodCta: 'সব মুডে খুঁজো',
+    moodRelaxedHint: 'একই মুডে কেউ না থাকায় এখন সবার সাথে মিলিয়ে দেখা হচ্ছে...',
   },
 
   chat: {
@@ -151,6 +230,17 @@ export const BN_COPY = {
     reportButton: 'রিপোর্ট',
     blockButton: 'ব্লক',
     menuAria: 'থিম, রিপোর্ট ও তথ্য',
+    soundOnAria: 'সাউন্ড বন্ধ করুন',
+    soundOffAria: 'সাউন্ড চালু করুন',
+    gamesButton: 'মিনি গেম',
+    gamesTitle: 'আড্ডার মিনি গেম',
+    icebreakerTitle: 'কথা শুরু করতে পারো এখান থেকে',
+    icebreakerShuffle: 'অন্য প্রশ্ন',
+    replyingToSelf: 'নিজের বার্তার উত্তর দিচ্ছো',
+    replyingToPeer: 'সঙ্গীর বার্তার উত্তর দিচ্ছো',
+    replyAria: 'উত্তর দিন',
+    reconnectedToast: 'আগের আড্ডায় সফলভাবে ফিরে এসেছো!',
+    reconnectingBanner: 'আগের আড্ডায় পুনরায় যুক্ত হওয়ার চেষ্টা চলছে...',
     introFootnote: 'কোনো বার্তা সংরক্ষণ করা হয় না • শালীনতা বজায় রাখুন',
     typingIndicator: 'লিখছে...',
     msgSent: 'পাঠানো হয়েছে',

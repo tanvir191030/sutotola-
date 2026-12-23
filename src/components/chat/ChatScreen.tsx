@@ -12,19 +12,31 @@ import {
   CheckCheck,
   CheckCircle2,
   Coffee,
+  Gamepad2,
   MoreVertical,
+  RefreshCw,
+  Reply,
   SkipForward,
   SlidersHorizontal,
+  Sparkles,
   UserX,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { ButexCampusScene } from '@/components/campus/ButexCampusScene';
 import { ChatBackgroundCanvas } from '@/components/chat/ChatBackgroundCanvas';
 import { ThemeGrid } from '@/components/chat/ChatBackgroundPicker';
+import { MiniGameDrawer } from '@/components/chat/MiniGameDrawer';
 import { ReportModal } from '@/components/chat/ReportModal';
 import { TopBar } from '@/components/landing/TopBar';
 import { useTheme } from '@/components/providers/ThemeProvider';
-import type { ChatToast, EphemeralChatMessage } from '@/hooks/useAnonymousChat';
+import type {
+  ChatToast,
+  DispatchedGameEvent,
+  EphemeralChatMessage,
+  ReplySnapshot,
+} from '@/hooks/useAnonymousChat';
 import {
   DEFAULT_CHAT_BG,
   getChatBackgroundPreset,
@@ -32,20 +44,34 @@ import {
   saveChatBackground,
   type ChatBackgroundId,
 } from '@/lib/chat/backgrounds';
-import { BN_COPY, CAMPUS_PERSONAS, toBengaliDigits } from '@/lib/i18n/bn';
-import { MAX_MESSAGE_CHARS } from '@/lib/securityFilter';
+import {
+  BN_COPY,
+  CAMPUS_PERSONAS,
+  ICEBREAKERS_BY_MOOD,
+  MOOD_LABELS_BN,
+  QUICK_REACTIONS,
+  toBengaliDigits,
+} from '@/lib/i18n/bn';
+import type { ChatMood, MiniGameId } from '@/lib/matchmaking';
 
 export type PeerTier = 'verified' | 'guest';
 
 interface ChatScreenProps {
   peerTier: PeerTier;
   peerSeed?: string;
+  matchedMood?: ChatMood;
+  reconnecting?: boolean;
   messages: EphemeralChatMessage[];
   peerTyping: boolean;
   peerDisconnected: boolean;
   toast: ChatToast | null;
+  soundEnabled: boolean;
+  lastGameEvent: DispatchedGameEvent | null;
   isPreviewMode: boolean;
-  onSendMessage: (text: string) => Promise<boolean>;
+  onToggleSound: () => void;
+  onSendMessage: (text: string, replyTo?: ReplySnapshot) => Promise<boolean>;
+  onReactToMessage: (messageId: string, emoji: string) => void;
+  onSendGameEvent: (game: MiniGameId, action: string, payload?: Record<string, unknown>) => void;
   onTypingChange: (isTyping: boolean) => void;
   onShowToast: (message: string, tone?: 'warning' | 'success') => void;
   onDismissToast: () => void;
@@ -103,12 +129,19 @@ function PersonaAvatar({
 export function ChatScreen({
   peerTier,
   peerSeed = 'peer-1',
+  matchedMood = 'any',
+  reconnecting = false,
   messages,
   peerTyping,
   peerDisconnected,
   toast,
+  soundEnabled,
+  lastGameEvent,
   isPreviewMode,
+  onToggleSound,
   onSendMessage,
+  onReactToMessage,
+  onSendGameEvent,
   onTypingChange,
   onShowToast,
   onDismissToast,
@@ -125,14 +158,20 @@ export function ChatScreen({
   const [backgroundId, setBackgroundId] = useState<ChatBackgroundId>(DEFAULT_CHAT_BG);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  const [gamesOpen, setGamesOpen] = useState(false);
+  const [hasUnreadGame, setHasUnreadGame] = useState(false);
   const [leaveArmed, setLeaveArmed] = useState(false);
   const [inputText, setInputText] = useState('');
+  const [replyingTo, setReplyingTo] = useState<ReplySnapshot | null>(null);
+  const [activeActionMsgId, setActiveActionMsgId] = useState<string | null>(null);
+  const [icebreakerOffset, setIcebreakerOffset] = useState(0);
   const [showDemoControls, setShowDemoControls] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const leaveArmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const typingStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastSeenGameSeqRef = useRef<number>(0);
 
   const peerSeedNum = useMemo(() => hashSeed(peerSeed), [peerSeed]);
   const peerPersona = CAMPUS_PERSONAS[peerSeedNum % CAMPUS_PERSONAS.length];
@@ -148,6 +187,15 @@ export function ChatScreen({
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages, peerTyping, peerDisconnected]);
+
+  // Notify if peer interacts in a mini-game while the drawer is closed
+  useEffect(() => {
+    if (!lastGameEvent || lastGameEvent.seq === lastSeenGameSeqRef.current) return;
+    lastSeenGameSeqRef.current = lastGameEvent.seq;
+    if (!gamesOpen) {
+      setHasUnreadGame(true);
+    }
+  }, [gamesOpen, lastGameEvent]);
 
   useEffect(() => {
     return () => {
@@ -175,12 +223,6 @@ export function ChatScreen({
 
   function handleInputChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
     const val = e.target.value;
-    const chars = [...val];
-    if (chars.length > MAX_MESSAGE_CHARS) {
-      setInputText(chars.slice(0, MAX_MESSAGE_CHARS).join(''));
-      onShowToast(BN_COPY.guards.tooLong, 'warning');
-      return;
-    }
     setInputText(val);
 
     if (val.trim().length > 0) {
@@ -194,8 +236,8 @@ export function ChatScreen({
     const el = textareaRef.current;
     if (el) {
       el.style.height = 'auto';
-      el.style.height = `${Math.min(el.scrollHeight, 96)}px`;
-      el.style.overflowY = el.scrollHeight > 96 ? 'auto' : 'hidden';
+      el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
+      el.style.overflowY = el.scrollHeight > 128 ? 'auto' : 'hidden';
     }
   }
 
@@ -210,9 +252,11 @@ export function ChatScreen({
     if (e) e.preventDefault();
     if (peerDisconnected || inputText.trim().length === 0) return;
 
-    const sent = await onSendMessage(inputText);
+    const sent = await onSendMessage(inputText, replyingTo ?? undefined);
     if (sent) {
       setInputText('');
+      setReplyingTo(null);
+      setActiveActionMsgId(null);
       if (typingStopTimerRef.current) clearTimeout(typingStopTimerRef.current);
       onTypingChange(false);
       if (textareaRef.current) {
@@ -226,6 +270,8 @@ export function ChatScreen({
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       void handleSubmit();
+    } else if (e.key === 'Escape' && replyingTo) {
+      setReplyingTo(null);
     }
   }
 
@@ -235,7 +281,11 @@ export function ChatScreen({
     onNextStranger();
   }
 
-  const charCount = [...inputText].length;
+  function handleStartReply(msg: EphemeralChatMessage) {
+    setReplyingTo({ id: msg.id, sender: msg.sender, text: msg.text });
+    setActiveActionMsgId(null);
+    textareaRef.current?.focus();
+  }
 
   // Find index of the latest self message to show clear Bengali "দেখেছে" / "পাঠানো হয়েছে" receipt underneath
   const lastSelfMessageIndex = useMemo(() => {
@@ -244,6 +294,20 @@ export function ChatScreen({
     }
     return -1;
   }, [messages]);
+
+  const hasUserSentAny = useMemo(
+    () => messages.some((m) => m.sender === 'self'),
+    [messages]
+  );
+
+  const visibleIcebreakers = useMemo(() => {
+    const pool = ICEBREAKERS_BY_MOOD[matchedMood] ?? ICEBREAKERS_BY_MOOD.any;
+    const list: string[] = [];
+    for (let i = 0; i < Math.min(3, pool.length); i++) {
+      list.push(pool[(icebreakerOffset + i) % pool.length]);
+    }
+    return list;
+  }, [icebreakerOffset, matchedMood]);
 
   /** Shared "Ke ke ache" + "Theme" content used in Desktop Sidebar AND Mobile Dialog */
   const sidebarContent = (
@@ -288,7 +352,7 @@ export function ChatScreen({
               </div>
             </div>
 
-            {/* Clean Report / Block Pills (Badamtola style) */}
+            {/* Clean Report / Block Pills */}
             <div className="flex items-center gap-2 pl-[52px]">
               <button
                 type="button"
@@ -321,6 +385,21 @@ export function ChatScreen({
         </div>
       </div>
 
+      {/* Quick Mini-Game Launch Button in Sidebar */}
+      <button
+        type="button"
+        disabled={peerDisconnected}
+        onClick={() => {
+          setMobileSheetOpen(false);
+          setHasUnreadGame(false);
+          setGamesOpen(true);
+        }}
+        className="flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-[12px] border border-[var(--line-soft)] bg-[var(--raised)] text-xs font-semibold text-[var(--text)] transition hover:bg-[var(--press)] disabled:opacity-50"
+      >
+        <Gamepad2 className="h-4 w-4 text-[var(--accent)]" />
+        <span>{BN_COPY.chat.gamesTitle}</span>
+      </button>
+
       <div className="h-px bg-[var(--line-soft)]" />
 
       {/* 3×2 Illustrated Theme Picker ("থিম") */}
@@ -340,7 +419,7 @@ export function ChatScreen({
         <ButexCampusScene dimmed />
       </div>
 
-      {/* Desktop Top Bar (hidden on mobile full-bleed chat just like Badamtola) */}
+      {/* Desktop Top Bar */}
       <TopBar className="hidden md:flex" />
 
       {/* Main Responsive Chat Stage: Full-Bleed on Mobile, Floating 2-Column Card on Desktop */}
@@ -381,7 +460,7 @@ export function ChatScreen({
                   {leaveArmed && <span className="whitespace-nowrap">{BN_COPY.chat.leaveArmLabel}</span>}
                 </button>
 
-                {/* Partner Avatar + Name + Verified Badge (Tappable on mobile to open Theme/Report modal) */}
+                {/* Partner Avatar + Name + Verified Badge */}
                 <button
                   type="button"
                   onClick={() => setMobileSheetOpen(true)}
@@ -419,19 +498,55 @@ export function ChatScreen({
                 </button>
               </div>
 
-              {/* Right Chat Actions: Mobile Menu (⋮) + Next Pill */}
-              <div className="flex shrink-0 items-center gap-1.5">
+              {/* Right Chat Actions: Sound + Mini Games + Mobile Menu + Next */}
+              <div className="flex shrink-0 items-center gap-1">
                 {isPreviewMode && (
                   <button
                     type="button"
                     onClick={() => setShowDemoControls((v) => !v)}
                     title={BN_COPY.chat.demoBarToggle}
-                    className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-[10px] bg-[var(--raised)] px-2.5 text-[11px] font-medium text-[var(--second)] transition hover:text-[var(--text)]"
+                    className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-[10px] bg-[var(--raised)] px-2 text-[11px] font-medium text-[var(--second)] transition hover:text-[var(--text)]"
                   >
                     <SlidersHorizontal className="h-3.5 w-3.5" />
                     <span className="hidden sm:inline">{BN_COPY.chat.demoBarToggle}</span>
                   </button>
                 )}
+
+                {/* Sound Mute / Unmute Toggle */}
+                <button
+                  type="button"
+                  onClick={onToggleSound}
+                  aria-label={soundEnabled ? BN_COPY.chat.soundOnAria : BN_COPY.chat.soundOffAria}
+                  title={soundEnabled ? BN_COPY.chat.soundOnAria : BN_COPY.chat.soundOffAria}
+                  className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-[10px] text-[var(--second)] transition hover:bg-[var(--raised)] hover:text-[var(--text)]"
+                >
+                  {soundEnabled ? (
+                    <Volume2 className="h-4 w-4" />
+                  ) : (
+                    <VolumeX className="h-4 w-4 opacity-60" />
+                  )}
+                </button>
+
+                {/* Mini Games Trigger */}
+                <button
+                  type="button"
+                  disabled={peerDisconnected}
+                  onClick={() => {
+                    setHasUnreadGame(false);
+                    setGamesOpen(true);
+                  }}
+                  aria-label={BN_COPY.chat.gamesTitle}
+                  title={BN_COPY.chat.gamesTitle}
+                  className="relative flex h-9 w-9 cursor-pointer items-center justify-center rounded-[10px] text-[var(--text)] transition hover:bg-[var(--raised)] disabled:opacity-40"
+                >
+                  <Gamepad2 className="h-4.5 w-4.5 text-[var(--accent)]" />
+                  {hasUnreadGame && (
+                    <span className="absolute top-1.5 right-1.5 flex h-2.5 w-2.5">
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75" />
+                      <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-amber-500" />
+                    </span>
+                  )}
+                </button>
 
                 {/* Mobile Theme / Report / Block Trigger (⋮) */}
                 <button
@@ -447,7 +562,7 @@ export function ChatScreen({
                 <button
                   type="button"
                   onClick={onNextStranger}
-                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[10px] bg-[var(--raised)] px-3 text-xs font-semibold text-[var(--text)] transition hover:bg-[var(--press)] active:scale-[0.97] sm:px-3.5 sm:text-[13px]"
+                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-[10px] bg-[var(--raised)] px-2.5 text-xs font-semibold text-[var(--text)] transition hover:bg-[var(--press)] active:scale-[0.97] sm:px-3.5 sm:text-[13px]"
                 >
                   <SkipForward className="hidden h-3.5 w-3.5 sm:inline" />
                   <span>{BN_COPY.chat.nextButton}</span>
@@ -455,7 +570,15 @@ export function ChatScreen({
               </div>
             </header>
 
-            {/* Discreet Preview Controls Strip (Only visible when Supabase Realtime keys aren't set yet) */}
+            {/* Reconnecting Status Strip after accidental reload */}
+            {reconnecting && (
+              <div className="relative z-20 flex items-center justify-center gap-2 border-b border-[var(--line-soft)] bg-amber-500/12 px-3 py-1.5 text-xs font-medium text-amber-700 dark:text-amber-200">
+                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                <span>{BN_COPY.chat.reconnectingBanner}</span>
+              </div>
+            )}
+
+            {/* Discreet Preview Controls Strip */}
             {isPreviewMode && showDemoControls && (
               <div className="relative z-20 flex flex-wrap items-center justify-end gap-1.5 border-b border-[var(--line-soft)] bg-[var(--bg)]/90 px-3 py-1.5 text-[11px]">
                 <button
@@ -490,9 +613,14 @@ export function ChatScreen({
             )}
 
             {/* Scrollable Message Feed */}
-            <main className="chat-scroll relative z-10 flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 py-4 sm:px-5">
+            <main
+              className="chat-scroll relative z-10 flex-1 min-h-0 overflow-y-auto overscroll-contain px-3.5 py-4 sm:px-5"
+              onClick={() => {
+                if (activeActionMsgId) setActiveActionMsgId(null);
+              }}
+            >
               <div className="mx-auto flex max-w-2xl flex-col gap-2.5 pb-2">
-                {/* Badamtola-Style Centered Intro Header */}
+                {/* Centered Intro Header */}
                 <div className="my-3 flex flex-col items-center text-center">
                   <PersonaAvatar seedIndex={peerSeedNum} size="lg" away={peerDisconnected} />
                   <div className="mt-2.5 flex items-center gap-1">
@@ -506,31 +634,151 @@ export function ChatScreen({
                   <p className="mt-0.5 text-xs text-[var(--second)]">
                     তুমি <span className="font-medium text-[var(--text)]">{selfPersona}</span>
                   </p>
+                  {matchedMood !== 'any' && (
+                    <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-[var(--raised)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
+                      <Sparkles className="h-3 w-3" />
+                      <span>{MOOD_LABELS_BN[matchedMood]} মুডে আড্ডা</span>
+                    </span>
+                  )}
                   <p className="mt-1.5 text-[11.5px] text-[var(--muted)]">
                     {BN_COPY.chat.introFootnote}
                   </p>
                 </div>
+
+                {/* 1-Click Campus Icebreakers (shown until user sends their first message) */}
+                {!hasUserSentAny && !peerDisconnected && messages.length <= 1 && (
+                  <div className="animate-bubble mx-auto my-1 w-full max-w-md rounded-[18px] border border-[var(--line-soft)] bg-[var(--bg)]/92 p-3.5 shadow-xs backdrop-blur-xs">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text)]">
+                        <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
+                        <span>{BN_COPY.chat.icebreakerTitle}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setIcebreakerOffset((prev) => prev + 1)}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[var(--raised)] px-2 py-1 text-[11px] font-medium text-[var(--second)] transition hover:text-[var(--text)]"
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                        <span>{BN_COPY.chat.icebreakerShuffle}</span>
+                      </button>
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      {visibleIcebreakers.map((prompt) => (
+                        <button
+                          key={prompt}
+                          type="button"
+                          onClick={() => void onSendMessage(prompt)}
+                          className="cursor-pointer rounded-[12px] border border-[var(--line-soft)] bg-[var(--raised)]/80 px-3 py-2 text-left text-xs font-medium leading-snug text-[var(--text)] transition hover:border-[var(--accent)]/50 hover:bg-[var(--press)] active:scale-[0.99]"
+                        >
+                          {prompt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* Message Bubbles */}
                 {messages.map((msg, idx) => {
                   const isSelf = msg.sender === 'self';
                   const isSeen = msg.status === 'seen';
                   const isLastSelf = isSelf && idx === lastSelfMessageIndex;
+                  const showActions = activeActionMsgId === msg.id;
+
+                  // Build combined reaction chips
+                  const reactionCounts = new Map<string, number>();
+                  if (msg.reactions?.self) {
+                    reactionCounts.set(
+                      msg.reactions.self,
+                      (reactionCounts.get(msg.reactions.self) ?? 0) + 1
+                    );
+                  }
+                  if (msg.reactions?.peer) {
+                    reactionCounts.set(
+                      msg.reactions.peer,
+                      (reactionCounts.get(msg.reactions.peer) ?? 0) + 1
+                    );
+                  }
+                  const reactionEntries = Array.from(reactionCounts.entries());
+
                   return (
                     <div
                       key={msg.id}
-                      className={`animate-bubble flex flex-col ${
+                      className={`group animate-bubble flex flex-col ${
                         isSelf ? 'items-end' : 'items-start'
                       }`}
                     >
+                      {/* Quick Reply + Reaction Action Bar */}
+                      {!peerDisconnected && (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className={`mb-1 flex items-center gap-1 rounded-full border border-[var(--line-soft)] bg-[var(--bg)] px-2 py-0.5 shadow-sm transition-opacity ${
+                            showActions
+                              ? 'opacity-100'
+                              : 'pointer-events-none h-0 overflow-hidden border-0 py-0 opacity-0 group-hover:pointer-events-auto group-hover:h-auto group-hover:border group-hover:py-0.5 group-hover:opacity-100'
+                          }`}
+                        >
+                          {QUICK_REACTIONS.map((emoji) => {
+                            const selected = msg.reactions?.self === emoji;
+                            return (
+                              <button
+                                key={emoji}
+                                type="button"
+                                onClick={() => {
+                                  onReactToMessage(msg.id, emoji);
+                                  setActiveActionMsgId(null);
+                                }}
+                                className={`flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-sm transition hover:scale-120 ${
+                                  selected ? 'bg-[var(--accent)]/20' : ''
+                                }`}
+                              >
+                                {emoji}
+                              </button>
+                            );
+                          })}
+                          <span className="mx-0.5 h-3.5 w-px bg-[var(--line-soft)]" />
+                          <button
+                            type="button"
+                            onClick={() => handleStartReply(msg)}
+                            aria-label={BN_COPY.chat.replyAria}
+                            title={BN_COPY.chat.replyAria}
+                            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[var(--second)] transition hover:bg-[var(--raised)] hover:text-[var(--text)]"
+                          >
+                            <Reply className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Bubble */}
                       <div
-                        className={`max-w-[82%] px-3.5 py-2.5 text-[15px] leading-[1.6] sm:max-w-[74%] ${
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (!peerDisconnected) {
+                            setActiveActionMsgId((prev) => (prev === msg.id ? null : msg.id));
+                          }
+                        }}
+                        className={`max-w-[82%] cursor-pointer px-3.5 py-2.5 text-[15px] leading-[1.6] sm:max-w-[74%] ${
                           isSelf
                             ? 'rounded-[20px] rounded-br-[6px] text-white shadow-xs'
                             : 'rounded-[20px] rounded-bl-[6px] border border-[var(--line-soft)] bg-[var(--bg)] text-[var(--text)] shadow-xs'
                         }`}
                         style={isSelf ? { backgroundColor: chatAccent } : undefined}
                       >
+                        {/* Quoted Reply Preview Inside Bubble */}
+                        {msg.replyTo && (
+                          <div
+                            className={`mb-2 rounded-[10px] border-l-2 px-2.5 py-1.5 text-xs leading-snug ${
+                              isSelf
+                                ? 'border-white/70 bg-black/15 text-white/90'
+                                : 'border-[var(--accent)] bg-[var(--raised)] text-[var(--second)]'
+                            }`}
+                          >
+                            <p className="text-[10.5px] font-semibold opacity-85">
+                              {msg.replyTo.sender === 'self' ? 'তুমি' : peerPersona}
+                            </p>
+                            <p className="line-clamp-2 break-words">{msg.replyTo.text}</p>
+                          </div>
+                        )}
+
                         <p className="break-words whitespace-pre-wrap">{msg.text}</p>
                         <span
                           className={`mt-1 flex items-center justify-end gap-1 text-[10px] tabular-nums ${
@@ -552,6 +800,36 @@ export function ChatScreen({
                             ))}
                         </span>
                       </div>
+
+                      {/* Reaction Chips */}
+                      {reactionEntries.length > 0 && (
+                        <div
+                          className={`-mt-1.5 flex items-center gap-1 px-2 ${
+                            isSelf ? 'justify-end' : 'justify-start'
+                          }`}
+                        >
+                          {reactionEntries.map(([emoji, count]) => (
+                            <button
+                              key={emoji}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (!peerDisconnected) onReactToMessage(msg.id, emoji);
+                              }}
+                              className="inline-flex cursor-pointer items-center gap-0.5 rounded-full border border-[var(--line-soft)] bg-[var(--bg)] px-1.5 py-0.5 text-xs shadow-xs transition hover:scale-105"
+                            >
+                              <span>{emoji}</span>
+                              {count > 1 && (
+                                <span className="text-[10px] font-semibold text-[var(--second)] tabular-nums">
+                                  {toBengaliDigits(count)}
+                                </span>
+                              )}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Explicit Bengali Seen / Sent Receipt on Latest Self Message */}
                       {isLastSelf && (
                         <span
                           className={`mt-1 mr-1 inline-flex items-center gap-1 text-[11px] font-medium ${
@@ -640,9 +918,39 @@ export function ChatScreen({
               </div>
             </main>
 
-            {/* Bottom Floating Pill Composer + Inline Bengali Security Toast */}
+            {/* Bottom Floating Pill Composer + Reply Bar + Game Invite + Toast */}
             <footer className="relative z-20 shrink-0 px-3 pt-1.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-4 sm:pb-4">
               <div className="mx-auto max-w-2xl space-y-2">
+                {/* Peer Mini-Game Activity Invite Pill */}
+                {hasUnreadGame && !gamesOpen && !peerDisconnected && (
+                  <div className="animate-bubble flex items-center justify-between gap-2 rounded-[14px] border border-[var(--accent)]/35 bg-[var(--bg)]/95 px-3.5 py-2 text-xs shadow-md backdrop-blur-xs">
+                    <div className="flex items-center gap-2 font-medium text-[var(--text)]">
+                      <Gamepad2 className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                      <span>{peerPersona} মিনি গেমে চাল দিয়েছে!</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHasUnreadGame(false);
+                          setGamesOpen(true);
+                        }}
+                        className="cursor-pointer rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[var(--accent-press)]"
+                      >
+                        খেলো
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setHasUnreadGame(false)}
+                        aria-label="বন্ধ করুন"
+                        className="cursor-pointer p-0.5 text-[var(--second)] hover:text-[var(--text)]"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {toast && (
                   <div
                     role="alert"
@@ -671,7 +979,29 @@ export function ChatScreen({
                   </div>
                 )}
 
-                {/* Badamtola-Style Floating Pill Composer (Strictly Text-Only) */}
+                {/* Active Reply Preview Bar */}
+                {replyingTo && !peerDisconnected && (
+                  <div className="animate-bubble flex items-center justify-between gap-2 rounded-[14px] border border-[var(--line-soft)] bg-[var(--bg)]/95 px-3.5 py-2 text-xs shadow-xs">
+                    <div className="min-w-0 flex-1 border-l-2 border-[var(--accent)] pl-2.5">
+                      <p className="font-semibold text-[var(--accent)]">
+                        {replyingTo.sender === 'self'
+                          ? BN_COPY.chat.replyingToSelf
+                          : BN_COPY.chat.replyingToPeer}
+                      </p>
+                      <p className="truncate text-[var(--second)]">{replyingTo.text}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setReplyingTo(null)}
+                      aria-label="উত্তর বাতিল করুন"
+                      className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--raised)] text-[var(--second)] hover:text-[var(--text)]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {/* Floating Pill Composer (Strictly Text-Only) */}
                 <form
                   onSubmit={(e) => void handleSubmit(e)}
                   className="flex items-end gap-2 rounded-[26px] border border-[var(--line-soft)] bg-[var(--raised)] py-1.5 pr-1.5 pl-4 shadow-xs"
@@ -680,7 +1010,6 @@ export function ChatScreen({
                     <textarea
                       ref={textareaRef}
                       rows={1}
-                      maxLength={MAX_MESSAGE_CHARS}
                       disabled={peerDisconnected}
                       value={inputText}
                       onChange={handleInputChange}
@@ -695,20 +1024,8 @@ export function ChatScreen({
                           ? BN_COPY.chat.disconnectedNotice
                           : BN_COPY.chat.inputPlaceholder
                       }
-                      className="chat-scroll block max-h-24 min-h-[36px] w-full resize-none overflow-y-hidden bg-transparent py-1.5 pr-12 text-[15px] leading-[1.45] text-[var(--text)] outline-none placeholder:text-[var(--muted)] disabled:cursor-not-allowed disabled:opacity-55"
+                      className="chat-scroll block max-h-32 min-h-[36px] w-full resize-none overflow-y-hidden bg-transparent py-1.5 pr-2 text-[15px] leading-[1.45] text-[var(--text)] outline-none placeholder:text-[var(--muted)] disabled:cursor-not-allowed disabled:opacity-55"
                     />
-                    <span
-                      className={`pointer-events-none absolute right-1 bottom-2 text-[10.5px] tabular-nums ${
-                        charCount >= MAX_MESSAGE_CHARS
-                          ? 'font-bold text-[var(--danger)]'
-                          : 'text-[var(--muted)]'
-                      }`}
-                    >
-                      {BN_COPY.chat.charCounterTemplate.replace(
-                        '{current}',
-                        toBengaliDigits(charCount)
-                      )}
-                    </span>
                   </div>
 
                   {/* Circular ArrowUp Send Button (↑) */}
@@ -728,9 +1045,7 @@ export function ChatScreen({
         </div>
       </div>
 
-      {/* ================================================================= */}
-      {/* MOBILE INFO + 3×2 THEME MODAL (Exact Badamtola Mobile Sheet!)     */}
-      {/* ================================================================= */}
+      {/* MOBILE INFO + 3×2 THEME MODAL */}
       {mobileSheetOpen && (
         <div
           role="dialog"
@@ -756,6 +1071,19 @@ export function ChatScreen({
           </div>
         </div>
       )}
+
+      {/* Live Mini Games Drawer (Always mounted so peer events stay synced!) */}
+      <MiniGameDrawer
+        open={gamesOpen}
+        peerName={peerPersona}
+        peerDisconnected={peerDisconnected}
+        lastGameEvent={lastGameEvent}
+        onSendGameEvent={onSendGameEvent}
+        onSendChatPrompt={(text) => {
+          void onSendMessage(text);
+        }}
+        onClose={() => setGamesOpen(false)}
+      />
 
       {/* Report Confirmation Modal */}
       <ReportModal

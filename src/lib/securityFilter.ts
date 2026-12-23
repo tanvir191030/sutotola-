@@ -558,16 +558,6 @@ export function inspectMessage(
     return { allowed: false, reason: 'empty', severity: 'none' };
   }
 
-  // Max 300 characters
-  if ([...trimmed].length > MAX_MESSAGE_CHARS) {
-    return {
-      allowed: false,
-      reason: 'too_long',
-      severity: 'none',
-      warningBn: 'বার্তাটি সর্বোচ্চ ৩০০ অক্ষরের মধ্যে হতে হবে।',
-    };
-  }
-
   // Rate limit: Max 1 message per second
   if (typeof options.lastSentAt === 'number' && options.lastSentAt > 0) {
     if (now - options.lastSentAt < minInterval) {

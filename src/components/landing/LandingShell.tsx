@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   GraduationCap,
   ShieldCheck,
+  Sparkles,
   UserRound,
   X,
 } from 'lucide-react';
@@ -19,7 +20,13 @@ import {
   sanitizeStudentIdInput,
   validateButexStudentId,
 } from '@/lib/auth/butexId';
-import { BN_COPY, CAMPUS_ONE_LINERS, toBengaliDigits } from '@/lib/i18n/bn';
+import {
+  BN_COPY,
+  CAMPUS_ONE_LINERS,
+  MOOD_LABELS_BN,
+  toBengaliDigits,
+} from '@/lib/i18n/bn';
+import type { ChatMood } from '@/lib/matchmaking';
 
 type EntryTab = 'student' | 'guest';
 type MatchFilter = 'verified_only' | 'everyone';
@@ -27,9 +34,11 @@ type MatchFilter = 'verified_only' | 'everyone';
 interface EphemeralSession {
   tier: 'verified' | 'guest';
   campusCheckPassed: boolean;
+  ticket?: string;
 }
 
 const RULES_ACCEPTED_KEY = 'sutotola_rules_ok_v1';
+const TAB_SESSION_STORAGE_KEY = 'sutotola_session_v1';
 
 /** Bespoke Flat-Vector Mood Thumbnails (Inspired by Badamtola's 3-Card Row) */
 function MoodCardArt({ id }: { id: string }) {
@@ -94,11 +103,13 @@ function MoodCardArt({ id }: { id: string }) {
 export function LandingShell() {
   const [session, setSession] = useState<EphemeralSession | null>(null);
   const [matchFilter, setMatchFilter] = useState<MatchFilter>('verified_only');
+  const [selectedMood, setSelectedMood] = useState<ChatMood>('any');
 
-  // Entry & Rules Modals (Badamtola clean dialog pattern)
+  // Entry & Rules Modals
   const [entryOpen, setEntryOpen] = useState(false);
   const [entryTab, setEntryTab] = useState<EntryTab>('student');
   const [studentIdInput, setStudentIdInput] = useState('');
+  const [verifyingId, setVerifyingId] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [selectedCampusOpt, setSelectedCampusOpt] = useState<string | null>(null);
 
@@ -106,12 +117,47 @@ export function LandingShell() {
   const [pendingStart, setPendingStart] = useState<{
     tier: 'verified' | 'guest';
     filter: MatchFilter;
+    mood: ChatMood;
+    ticket?: string;
   } | null>(null);
 
   // Rotating relatable BUTEX campus one-liners
   const [jokeIdx, setJokeIdx] = useState(0);
 
   const chat = useAnonymousChat();
+
+  // Restore ephemeral tab session (needed so refresh-restore renders ChatScreen immediately)
+  useEffect(() => {
+    try {
+      const raw = window.sessionStorage.getItem(TAB_SESSION_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          session?: EphemeralSession;
+          matchFilter?: MatchFilter;
+        };
+        if (parsed.session?.tier === 'verified' || parsed.session?.tier === 'guest') {
+          setSession(parsed.session);
+        }
+        if (parsed.matchFilter === 'verified_only' || parsed.matchFilter === 'everyone') {
+          setMatchFilter(parsed.matchFilter);
+        }
+      }
+    } catch {
+      // Ignore storage error
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!session) return;
+    try {
+      window.sessionStorage.setItem(
+        TAB_SESSION_STORAGE_KEY,
+        JSON.stringify({ session, matchFilter })
+      );
+    } catch {
+      // Ignore storage error
+    }
+  }, [session, matchFilter]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -141,13 +187,19 @@ export function LandingShell() {
     }
   }
 
-  function proceedToSearch(tier: 'verified' | 'guest', filter: MatchFilter) {
+  function proceedToSearch(
+    tier: 'verified' | 'guest',
+    filter: MatchFilter,
+    mood: ChatMood = selectedMood,
+    ticket?: string
+  ) {
+    const resolvedTicket = ticket ?? (tier === 'verified' ? session?.ticket : undefined);
     if (!hasAcceptedRules()) {
-      setPendingStart({ tier, filter });
+      setPendingStart({ tier, filter, mood, ticket: resolvedTicket });
       setRulesOpen(true);
       return;
     }
-    void chat.startSearch(tier, filter);
+    void chat.startSearch(tier, filter, mood, resolvedTicket);
   }
 
   function handleConfirmRules() {
@@ -160,7 +212,7 @@ export function LandingShell() {
     if (pendingStart) {
       const next = pendingStart;
       setPendingStart(null);
-      void chat.startSearch(next.tier, next.filter);
+      void chat.startSearch(next.tier, next.filter, next.mood, next.ticket);
     }
   }
 
@@ -172,7 +224,7 @@ export function LandingShell() {
 
   function handlePrimaryButexClick() {
     if (session?.tier === 'verified') {
-      proceedToSearch('verified', matchFilter);
+      proceedToSearch('verified', matchFilter, selectedMood, session.ticket);
       return;
     }
     handleOpenEntry('student');
@@ -180,30 +232,65 @@ export function LandingShell() {
 
   function handlePrimaryGuestClick() {
     if (session) {
-      const targetFilter: MatchFilter = session.tier === 'verified' ? 'everyone' : 'everyone';
+      const targetFilter: MatchFilter = 'everyone';
       setMatchFilter(targetFilter);
-      proceedToSearch(session.tier, targetFilter);
+      proceedToSearch(session.tier, targetFilter, selectedMood, session.ticket);
       return;
     }
     setSession({ tier: 'guest', campusCheckPassed: false });
     setMatchFilter('everyone');
-    proceedToSearch('guest', 'everyone');
+    proceedToSearch('guest', 'everyone', selectedMood);
   }
 
-  function handleMoodClick() {
+  function handleMoodClick(moodId: ChatMood) {
+    setSelectedMood(moodId);
     if (session) {
-      proceedToSearch(session.tier, session.tier === 'verified' ? matchFilter : 'everyone');
+      proceedToSearch(
+        session.tier,
+        session.tier === 'verified' ? matchFilter : 'everyone',
+        moodId,
+        session.ticket
+      );
       return;
     }
     handleOpenEntry('student');
   }
 
-  function handleStudentVerifySubmit(e: React.FormEvent) {
+  async function handleStudentVerifySubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (verifyingId) return;
+
     const res = validateButexStudentId(studentIdInput);
     if (!res.valid) {
-      setFormError(res.error ?? 'সঠিক ১১ সংখ্যার BUTEX স্টুডেন্ট আইডি লিখুন।');
+      setFormError(res.error ?? 'সঠিক BUTEX স্টুডেন্ট আইডি লিখুন।');
       return;
+    }
+
+    setVerifyingId(true);
+    let signedTicket: string | undefined = undefined;
+
+    try {
+      const apiRes = await fetch('/api/session/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studentId: res.normalized,
+          sessionId: chat.tabSessionId || 'ephemeral-session',
+        }),
+      });
+      if (apiRes.ok) {
+        const data = (await apiRes.json()) as { valid?: boolean; ticket?: string; error?: string };
+        if (!data.valid) {
+          setFormError(data.error ?? 'সঠিক ১১ সংখ্যার BUTEX স্টুডেন্ট আইডি লিখুন।');
+          setVerifyingId(false);
+          return;
+        }
+        signedTicket = data.ticket;
+      }
+    } catch {
+      // Allow graceful fallback if offline/preview
+    } finally {
+      setVerifyingId(false);
     }
 
     // Immediately discard raw Student ID — never persisted anywhere
@@ -213,8 +300,9 @@ export function LandingShell() {
     setSession({
       tier: 'verified',
       campusCheckPassed: Boolean(campusCheckResult?.isCorrect),
+      ticket: signedTicket,
     });
-    proceedToSearch('verified', matchFilter);
+    proceedToSearch('verified', matchFilter, selectedMood, signedTicket);
   }
 
   function handleModalGuestSubmit() {
@@ -223,7 +311,7 @@ export function LandingShell() {
     setEntryOpen(false);
     setSession({ tier: 'guest', campusCheckPassed: false });
     setMatchFilter('everyone');
-    proceedToSearch('guest', 'everyone');
+    proceedToSearch('guest', 'everyone', selectedMood);
   }
 
   // 1. Server-enforced Device Ban Screen
@@ -232,29 +320,40 @@ export function LandingShell() {
   }
 
   // 2. Waiting Stage ("ক্যাম্পাসের কাউকে খোঁজা হচ্ছে...")
-  if (session && chat.phase === 'searching') {
+  if (chat.phase === 'searching') {
+    const activeTier = session?.tier ?? 'guest';
     return (
       <SearchingOverlay
-        userTier={session.tier}
-        matchFilter={session.tier === 'verified' ? matchFilter : 'everyone'}
+        userTier={activeTier}
+        matchFilter={activeTier === 'verified' ? matchFilter : 'everyone'}
+        activeMood={chat.activeMood}
+        moodRelaxed={chat.moodRelaxed}
         onlineCount={chat.onlineCount}
+        onRelaxMood={() => void chat.relaxMood()}
         onCancel={() => void chat.cancelSearch()}
       />
     );
   }
 
-  // 3. Active / Disconnected Chat Room (Badamtola Desktop 2-Col / Mobile Full-Bleed 100dvh)
-  if (session && (chat.phase === 'connected' || chat.phase === 'disconnected')) {
+  // 3. Active / Disconnected Chat Room (Supports Seamless Refresh-Safe Restore!)
+  if (chat.phase === 'connected' || chat.phase === 'disconnected') {
     return (
       <ChatScreen
         peerTier={chat.peer?.badge ?? 'guest'}
         peerSeed={chat.peer?.sessionId ?? 'peer-1'}
+        matchedMood={chat.peer?.mood ?? chat.activeMood}
+        reconnecting={chat.reconnecting}
         messages={chat.messages}
         peerTyping={chat.peerTyping}
         peerDisconnected={chat.phase === 'disconnected'}
         toast={chat.toast}
+        soundEnabled={chat.soundEnabled}
+        lastGameEvent={chat.lastGameEvent}
         isPreviewMode={!chat.isRealtimeEnabled}
+        onToggleSound={chat.toggleSound}
         onSendMessage={chat.sendMessage}
+        onReactToMessage={chat.reactToMessage}
+        onSendGameEvent={chat.sendGameEvent}
         onTypingChange={chat.notifyTyping}
         onShowToast={chat.showToast}
         onDismissToast={chat.dismissToast}
@@ -339,21 +438,27 @@ export function LandingShell() {
             {BN_COPY.landing.moodHeading}
           </p>
           <div className="grid grid-cols-3 gap-2.5">
-            {BN_COPY.landing.moods.map((mood) => (
-              <button
-                key={mood.id}
-                type="button"
-                onClick={handleMoodClick}
-                className="editorial-card group flex cursor-pointer flex-col overflow-hidden rounded-[14px] text-center transition-transform duration-200 hover:-translate-y-[3px] active:scale-[0.98]"
-              >
-                <div className="aspect-[1.58/1] w-full overflow-hidden">
-                  <MoodCardArt id={mood.id} />
-                </div>
-                <span className="px-1.5 py-2 text-xs font-semibold text-[var(--text)] sm:text-[13.5px]">
-                  {mood.title}
-                </span>
-              </button>
-            ))}
+            {BN_COPY.landing.moods.map((mood) => {
+              const moodKey = mood.id as ChatMood;
+              const active = selectedMood === moodKey;
+              return (
+                <button
+                  key={mood.id}
+                  type="button"
+                  onClick={() => handleMoodClick(moodKey)}
+                  className={`editorial-card group relative flex cursor-pointer flex-col overflow-hidden rounded-[14px] text-center transition-transform duration-200 hover:-translate-y-[3px] active:scale-[0.98] ${
+                    active ? 'ring-2 ring-[var(--accent)]' : ''
+                  }`}
+                >
+                  <div className="aspect-[1.58/1] w-full overflow-hidden">
+                    <MoodCardArt id={mood.id} />
+                  </div>
+                  <span className="px-1.5 py-2 text-xs font-semibold text-[var(--text)] sm:text-[13.5px]">
+                    {mood.title}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -441,6 +546,23 @@ export function LandingShell() {
               </button>
             </div>
 
+            {/* Active Mood Pill Inside Entry Modal */}
+            {selectedMood !== 'any' && (
+              <div className="mb-3 flex items-center justify-between rounded-[11px] bg-[var(--accent)]/12 px-3 py-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--accent)]">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>নির্বাচিত মুড: {MOOD_LABELS_BN[selectedMood]}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedMood('any')}
+                  className="cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--second)] hover:bg-[var(--raised)] hover:text-[var(--text)]"
+                >
+                  সব মুড
+                </button>
+              </div>
+            )}
+
             {/* Clean Segmented Tabs inside Modal */}
             <div className="mb-4 grid grid-cols-2 gap-1.5 rounded-[12px] bg-[var(--raised)] p-1">
               <button
@@ -474,7 +596,11 @@ export function LandingShell() {
             </div>
 
             {entryTab === 'student' ? (
-              <form onSubmit={handleStudentVerifySubmit} noValidate className="space-y-3.5">
+              <form
+                onSubmit={(e) => void handleStudentVerifySubmit(e)}
+                noValidate
+                className="space-y-3.5"
+              >
                 {/* 11-Digit BUTEX Student ID Field */}
                 <div>
                   <div className="mb-1 flex items-center justify-between">
@@ -501,7 +627,7 @@ export function LandingShell() {
                       type="text"
                       inputMode="numeric"
                       autoComplete="off"
-                      maxLength={11}
+                      maxLength={12}
                       value={studentIdInput}
                       onChange={(e) => {
                         setStudentIdInput(sanitizeStudentIdInput(e.target.value));
@@ -603,10 +729,11 @@ export function LandingShell() {
 
                 <button
                   type="submit"
-                  className="flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-[12px] bg-[var(--accent)] px-4 text-sm font-semibold text-white transition hover:bg-[var(--accent-press)] active:scale-[0.98]"
+                  disabled={verifyingId}
+                  className="flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-[12px] bg-[var(--accent)] px-4 text-sm font-semibold text-white transition hover:bg-[var(--accent-press)] active:scale-[0.98] disabled:opacity-65"
                 >
                   <BadgeCheck className="h-4.5 w-4.5" />
-                  <span>{BN_COPY.entryModal.studentSubmitCta}</span>
+                  <span>{verifyingId ? 'যাচাই হচ্ছে...' : BN_COPY.entryModal.studentSubmitCta}</span>
                 </button>
               </form>
             ) : (

@@ -1,18 +1,13 @@
 import { toAsciiDigits, toBengaliDigits } from '@/lib/i18n/bn';
 
 /**
- * Strict 11-digit BUTEX Student ID format validator.
+ * Flexible BUTEX Student ID validator supporting all real BUTEX ID formats across batches:
+ * - 11-digit 2-digit-year format (e.g. `22010501080` -> 2022 batch)
+ * - 11-digit 4-digit-year format (e.g. `20221101045` -> 2022 batch)
+ * - 8 to 12-digit campus/program formats across older & newer batches
  *
- * Structure: YYYY FF DD RRR (11 digits total)
- * - YYYY (4 digits): Valid admission batch year (2014–2026 -> 40th–52nd BUTEX batches)
- * - FF   (2 digits): Faculty / Program code (11–15)
- * - DD   (2 digits): Department code (01–12)
- * - RRR  (3 digits): Department roll range (001–150)
- *
- * The ID is strictly validated in-memory on the client and NEVER persisted to any database or storage.
+ * The ID is strictly validated in-memory and NEVER persisted to any database or storage.
  */
-export const BUTEX_STUDENT_ID_REGEX =
-  /^(20(?:1[4-9]|2[0-6]))(1[1-5])(0[1-9]|1[0-2])(00[1-9]|0[1-9]\d|1[0-4]\d|150)$/;
 
 const DEPARTMENT_NAMES_BN: Record<string, string> = {
   '01': 'ইয়ার্ন ইঞ্জিনিয়ারিং (YE)',
@@ -29,6 +24,8 @@ const DEPARTMENT_NAMES_BN: Record<string, string> = {
   '12': 'সায়েন্স অ্যান্ড ইঞ্জিনিয়ারিং বিভাগ',
 };
 
+const TRIVIAL_SEQUENCES = ['012345678901', '123456789012', '987654321098'];
+
 export interface ButexIdValidationResult {
   valid: boolean;
   normalized: string;
@@ -38,8 +35,16 @@ export interface ButexIdValidationResult {
 }
 
 export function sanitizeStudentIdInput(raw: string): string {
-  // Accept both English (0-9) and Bengali (০-৯) digits, strip non-digits, cap at 11
-  return toAsciiDigits(raw).replace(/\D/g, '').slice(0, 11);
+  // Accept both English (0-9) and Bengali (০-৯) digits, strip non-digits, cap at 12
+  return toAsciiDigits(raw).replace(/\D/g, '').slice(0, 12);
+}
+
+function isTrivialFakeId(digits: string): boolean {
+  // Reject all identical digits (e.g. 00000000000, 11111111111)
+  if (/^(\d)\1+$/.test(digits)) return true;
+  // Reject obvious ascending/descending keyboard sequences
+  if (TRIVIAL_SEQUENCES.some((seq) => seq.includes(digits))) return true;
+  return false;
 }
 
 export function validateButexStudentId(raw: string): ButexIdValidationResult {
@@ -49,69 +54,63 @@ export function validateButexStudentId(raw: string): ButexIdValidationResult {
     return {
       valid: false,
       normalized,
-      error: 'অনুগ্রহ করে আপনার ১১ সংখ্যার BUTEX স্টুডেন্ট আইডি লিখুন।',
+      error: 'অনুগ্রহ করে আপনার BUTEX স্টুডেন্ট আইডি লিখুন।',
     };
   }
 
-  if (normalized.length !== 11) {
+  if (normalized.length < 8 || normalized.length > 12) {
     return {
       valid: false,
       normalized,
-      error: `স্টুডেন্ট আইডি ঠিক ১১ সংখ্যার হতে হবে (আপনি ${toBengaliDigits(normalized.length)} সংখ্যা লিখেছেন)।`,
+      error: `স্টুডেন্ট আইডি ৮ থেকে ১২ সংখ্যার মধ্যে হতে হবে (আপনি ${toBengaliDigits(normalized.length)} সংখ্যা লিখেছেন)।`,
     };
   }
 
-  const year = Number(normalized.slice(0, 4));
-  const faculty = Number(normalized.slice(4, 6));
-  const deptCode = normalized.slice(6, 8);
-  const deptNum = Number(deptCode);
-  const roll = Number(normalized.slice(8, 11));
-
-  if (year < 2014 || year > 2026) {
+  if (isTrivialFakeId(normalized)) {
     return {
       valid: false,
       normalized,
-      error: 'ব্যাচ বছর সঠিক নয় (২০১৪ থেকে ২০২৬-এর মধ্যে হতে হবে)।',
+      error: 'সঠিক BUTEX স্টুডেন্ট আইডি লিখুন।',
     };
   }
 
-  if (faculty < 11 || faculty > 15) {
-    return {
-      valid: false,
-      normalized,
-      error: 'ফ্যাকাল্টি কোড সঠিক নয় (১১ থেকে ১৫-এর মধ্যে হতে হবে)।',
-    };
+  // Try extracting friendly batch / department info without rejecting valid variant formats
+  let detectedYear: number | null = null;
+  let deptCode: string | null = null;
+
+  // Pattern A: 4-digit admission year prefix (e.g. 20221101045)
+  const prefix4 = Number(normalized.slice(0, 4));
+  if (prefix4 >= 2010 && prefix4 <= 2028) {
+    detectedYear = prefix4;
+    if (normalized.length >= 8) {
+      const candidateDept = normalized.slice(6, 8);
+      if (DEPARTMENT_NAMES_BN[candidateDept]) {
+        deptCode = candidateDept;
+      }
+    }
+  } else {
+    // Pattern B: 2-digit admission year prefix (e.g. 22010501080 -> 2022)
+    const prefix2 = Number(normalized.slice(0, 2));
+    if (prefix2 >= 10 && prefix2 <= 28) {
+      detectedYear = 2000 + prefix2;
+      if (normalized.length >= 6) {
+        const candidateDept = normalized.slice(4, 6);
+        if (DEPARTMENT_NAMES_BN[candidateDept]) {
+          deptCode = candidateDept;
+        }
+      }
+    }
   }
 
-  if (deptNum < 1 || deptNum > 12) {
-    return {
-      valid: false,
-      normalized,
-      error: 'বিভাগের কোড সঠিক নয় (০১ থেকে ১২-এর মধ্যে হতে হবে)।',
-    };
-  }
+  const batchLabel =
+    detectedYear !== null && detectedYear >= 2012 && detectedYear <= 2028
+      ? `${toBengaliDigits(detectedYear - 1974)}তম ব্যাচ`
+      : 'BUTEX স্টুডেন্ট';
 
-  if (roll < 1 || roll > 150) {
-    return {
-      valid: false,
-      normalized,
-      error: 'রোল নম্বর সঠিক সীমার মধ্যে নয় (০০১ থেকে ১৫০)।',
-    };
-  }
-
-  if (!BUTEX_STUDENT_ID_REGEX.test(normalized)) {
-    return {
-      valid: false,
-      normalized,
-      error: 'সঠিক ১১ সংখ্যার BUTEX স্টুডেন্ট আইডি ফরম্যাট নয়।',
-    };
-  }
-
-  const batchNumber = year - 1974;
   return {
     valid: true,
     normalized,
-    batchLabel: `${toBengaliDigits(batchNumber)}তম ব্যাচ`,
-    departmentLabel: DEPARTMENT_NAMES_BN[deptCode] ?? 'টেক্সটাইল অনুষদ',
+    batchLabel,
+    departmentLabel: (deptCode && DEPARTMENT_NAMES_BN[deptCode]) || 'ভেরিফায়েড আইডি',
   };
 }

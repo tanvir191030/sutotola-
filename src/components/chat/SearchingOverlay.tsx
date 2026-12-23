@@ -1,15 +1,19 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Bike, ShieldCheck, UserRound } from 'lucide-react';
+import { Bike, ShieldCheck, Sparkles, UserRound } from 'lucide-react';
 import { ButexCampusScene } from '@/components/campus/ButexCampusScene';
 import { TopBar } from '@/components/landing/TopBar';
-import { BN_COPY, toBengaliDigits } from '@/lib/i18n/bn';
+import { BN_COPY, MOOD_LABELS_BN, toBengaliDigits } from '@/lib/i18n/bn';
+import type { ChatMood } from '@/lib/matchmaking';
 
 interface SearchingOverlayProps {
   userTier: 'verified' | 'guest';
   matchFilter: 'verified_only' | 'everyone';
+  activeMood: ChatMood;
+  moodRelaxed: boolean;
   onlineCount: number;
+  onRelaxMood: () => void;
   onCancel: () => void;
 }
 
@@ -22,7 +26,10 @@ function formatClock(sec: number): string {
 export function SearchingOverlay({
   userTier,
   matchFilter,
+  activeMood,
+  moodRelaxed,
   onlineCount,
+  onRelaxMood,
   onCancel,
 }: SearchingOverlayProps) {
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -40,7 +47,7 @@ export function SearchingOverlay({
       {/* Editorial Top Bar */}
       <TopBar />
 
-      {/* Centered Waiting Stack in Upper Sky Area (Badamtola Waiting Stop Style) */}
+      {/* Centered Waiting Stack in Upper Sky Area */}
       <main className="relative z-10 mx-auto flex w-full max-w-lg flex-1 flex-col items-center justify-start px-4 pt-6 text-center sm:pt-12">
         <h1 className="sky-halo animate-rise text-[1.75rem] font-semibold leading-tight text-[var(--text)] sm:text-[2.15rem]">
           {BN_COPY.searching.title}
@@ -49,14 +56,16 @@ export function SearchingOverlay({
           className="sky-halo animate-rise mt-1.5 text-sm text-[var(--second)]"
           style={{ '--delay': '60ms' } as React.CSSProperties}
         >
-          {matchFilter === 'verified_only'
-            ? BN_COPY.searching.subtitleVerified
-            : BN_COPY.searching.subtitleEveryone}
+          {moodRelaxed
+            ? BN_COPY.searching.moodRelaxedHint
+            : matchFilter === 'verified_only'
+              ? BN_COPY.searching.subtitleVerified
+              : BN_COPY.searching.subtitleEveryone}
         </p>
 
         {/* Seated vs Empty Seat Waiting Card */}
         <div
-          className="editorial-card animate-rise mt-5 w-full max-w-[23rem] rounded-[18px] p-4"
+          className="editorial-card animate-rise mt-5 w-full max-w-[23.5rem] rounded-[18px] p-4"
           style={{ '--delay': '120ms' } as React.CSSProperties}
         >
           <div className="flex items-center justify-center gap-6 py-1">
@@ -109,16 +118,34 @@ export function SearchingOverlay({
             </div>
           </div>
 
-          <div className="mt-3 flex items-center justify-between border-t border-[var(--line-soft)] pt-3 text-xs">
-            <span className="rounded-full bg-[var(--raised)] px-2.5 py-1 font-medium text-[var(--second)]">
-              {matchFilter === 'verified_only'
-                ? BN_COPY.searching.filterChipVerified
-                : BN_COPY.searching.filterChipEveryone}
-            </span>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line-soft)] pt-3 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="rounded-full bg-[var(--raised)] px-2.5 py-1 font-medium text-[var(--second)]">
+                {matchFilter === 'verified_only'
+                  ? BN_COPY.searching.filterChipVerified
+                  : BN_COPY.searching.filterChipEveryone}
+              </span>
+              {activeMood !== 'any' && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent)]/15 px-2.5 py-1 font-semibold text-[var(--accent)]">
+                  <Sparkles className="h-3 w-3" />
+                  <span>{MOOD_LABELS_BN[activeMood]}</span>
+                </span>
+              )}
+            </div>
             <span className="tabular-nums font-semibold text-[var(--text)]">
               {formatClock(elapsedSec)}
             </span>
           </div>
+
+          {activeMood !== 'any' && (
+            <button
+              type="button"
+              onClick={onRelaxMood}
+              className="mt-2.5 flex h-8 w-full cursor-pointer items-center justify-center rounded-[10px] bg-[var(--raised)] text-xs font-medium text-[var(--second)] transition hover:bg-[var(--press)] hover:text-[var(--text)]"
+            >
+              {BN_COPY.searching.switchAnyMoodCta}
+            </button>
+          )}
         </div>
 
         {/* Cancel Action + Live Online Pill */}

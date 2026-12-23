@@ -247,6 +247,56 @@ body {
   }
 }
 
+/* Front-page campus road vehicles: Rickshaw, Bicycle & Periodic BUTEX Tontu Bus */
+@keyframes stDriveLtr {
+  0% {
+    transform: translate3d(-260px, 0, 0);
+  }
+  100% {
+    transform: translate3d(1720px, 0, 0);
+  }
+}
+
+@keyframes stDriveRtl {
+  0% {
+    transform: translate3d(1720px, 0, 0);
+  }
+  100% {
+    transform: translate3d(-260px, 0, 0);
+  }
+}
+
+/* Tontu Bus passes periodically (visible ~40% of cycle, offscreen rest of time) */
+@keyframes stBusPeriodicLtr {
+  0% {
+    transform: translate3d(-380px, 0, 0);
+  }
+  42% {
+    transform: translate3d(1780px, 0, 0);
+  }
+  100% {
+    transform: translate3d(1780px, 0, 0);
+  }
+}
+
+@keyframes stBusPeriodicRtl {
+  0%, 52% {
+    transform: translate3d(1780px, 0, 0);
+  }
+  94%, 100% {
+    transform: translate3d(-380px, 0, 0);
+  }
+}
+
+@keyframes stVehicleBounce {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -1.2px, 0);
+  }
+}
+
 .animate-cloud {
   animation: stCloudFloat var(--dur, 28s) ease-in-out var(--delay, 0s) infinite;
 }
@@ -285,6 +335,26 @@ body {
   animation: stRadarRing 2.4s cubic-bezier(0.16, 1, 0.3, 1) var(--radar-delay, 0s) infinite;
 }
 
+.animate-drive-ltr {
+  animation: stDriveLtr var(--dur, 26s) linear var(--delay, 0s) infinite;
+}
+
+.animate-drive-rtl {
+  animation: stDriveRtl var(--dur, 22s) linear var(--delay, 0s) infinite;
+}
+
+.animate-bus-ltr {
+  animation: stBusPeriodicLtr var(--dur, 48s) linear var(--delay, 0s) infinite;
+}
+
+.animate-bus-rtl {
+  animation: stBusPeriodicRtl var(--dur, 56s) linear var(--delay, 0s) infinite;
+}
+
+.animate-vehicle-bounce {
+  animation: stVehicleBounce 0.65s ease-in-out infinite;
+}
+
 .chat-scroll {
   scrollbar-width: thin;
   scrollbar-color: rgba(120, 130, 126, 0.3) transparent;
@@ -309,7 +379,12 @@ body {
   .animate-rise,
   .animate-bubble,
   .animate-typing-dot,
-  .animate-radar {
+  .animate-radar,
+  .animate-drive-ltr,
+  .animate-drive-rtl,
+  .animate-bus-ltr,
+  .animate-bus-rtl,
+  .animate-vehicle-bounce {
     animation: none !important;
   }
 }

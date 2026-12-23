@@ -7,20 +7,28 @@ import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
  * - Presence + Signaling Broadcast on `butex-lobby`
  * - Private 1:1 Broadcast channel `room_<uuid>`
  *
- * Guarantees ZERO database reads/writes for messages, rooms, or Student IDs.
+ * Supports:
+ * - Deterministic zero-deadlock matchmaking with bidirectional verified filter & mood matching
+ * - Refresh-safe room rejoin (`ROOM_REJOIN` / `ROOM_REJOIN_ACK`)
+ * - Signed verified session ticket exchange (anti-spoofing)
+ * - Chat messages with reply quotes, read receipts (`MSG_SEEN`), emoji reactions (`MSG_REACT`),
+ *   typing indicators (`TYPING`), and real-time mini-games (`GAME_EVENT`)
  */
 
 export const LOBBY_CHANNEL_NAME = 'butex-lobby';
 
 export type UserBadge = 'verified' | 'guest';
 export type FilterPreference = 'verified_only' | 'everyone';
+export type ChatMood = 'any' | 'tong' | 'field' | 'lab';
 export type LobbyUserStatus = 'idle' | 'searching' | 'handshaking' | 'chatting';
 
 export interface LobbyPresenceUser {
   sessionId: string;
   badge: UserBadge;
   filterPreference: FilterPreference;
+  mood: ChatMood;
   deviceHash: string;
+  ticket?: string;
   status: LobbyUserStatus;
   joinedBucket: number;
   recentSkips: string[];
@@ -31,6 +39,14 @@ export interface MatchedPeerInfo {
   badge: UserBadge;
   deviceHash: string;
   roomId: string;
+  mood: ChatMood;
+  ticket?: string;
+}
+
+export interface ChatReplyPayload {
+  id: string;
+  text: string;
+  senderSessionId: string;
 }
 
 export interface IncomingChatPacket {
@@ -38,6 +54,7 @@ export interface IncomingChatPacket {
   from: string;
   text: string;
   ts: number;
+  replyTo?: ChatReplyPayload;
 }
 
 export interface MessageSeenPacket {
@@ -46,13 +63,32 @@ export interface MessageSeenPacket {
   seenAt: number;
 }
 
+export interface MessageReactionPacket {
+  from: string;
+  messageId: string;
+  emoji: string | null;
+}
+
+export type MiniGameId = 'ttt' | 'this_or_that' | 'truth_dare';
+
+export interface GameEventPacket {
+  from: string;
+  game: MiniGameId;
+  action: string;
+  payload?: Record<string, unknown>;
+  ts: number;
+}
+
 export interface MatchmakingCallbacks {
   onOnlineCountChange: (count: number) => void;
   onMatched: (peer: MatchedPeerInfo) => void;
   onMessage: (packet: IncomingChatPacket) => void;
   onMessagesSeen: (packet: MessageSeenPacket) => void;
+  onMessageReaction: (packet: MessageReactionPacket) => void;
+  onGameEvent: (packet: GameEventPacket) => void;
   onPeerTyping: (isTyping: boolean) => void;
   onPeerDisconnected: (reason: 'skip' | 'exit' | 'timeout' | 'banned') => void;
+  onMoodRelaxed?: () => void;
 }
 
 interface MatchProposePayload {
@@ -60,7 +96,9 @@ interface MatchProposePayload {
   from: string;
   to: string;
   badge: UserBadge;
+  mood: ChatMood;
   deviceHash: string;
+  ticket?: string;
 }
 
 interface MatchBusyPayload {
@@ -73,7 +111,9 @@ interface RoomHandshakePayload {
   from: string;
   to: string;
   badge: UserBadge;
+  mood: ChatMood;
   deviceHash: string;
+  ticket?: string;
 }
 
 interface TypingPayload {
@@ -86,6 +126,11 @@ interface PeerLeftPayload {
   reason: 'skip' | 'exit' | 'banned';
 }
 
+interface RoomRejoinPayload {
+  from: string;
+  roomId: string;
+}
+
 export function generateEphemeralId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -93,13 +138,22 @@ export function generateEphemeralId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
+function resolveSharedMood(a: ChatMood | undefined, b: ChatMood | undefined): ChatMood {
+  const ma = a ?? 'any';
+  const mb = b ?? 'any';
+  if (ma !== 'any' && ma === mb) return ma;
+  if (ma !== 'any' && mb === 'any') return ma;
+  if (mb !== 'any' && ma === 'any') return mb;
+  return 'any';
+}
+
 /**
- * Bidirectional filter & anti-spoofing compatibility check between two waiting users.
+ * Bidirectional filter, mood, & anti-spoofing compatibility check between two waiting users.
  */
 export function isCompatiblePair(
   a: LobbyPresenceUser,
   b: LobbyPresenceUser,
-  options: { relaxSkips?: boolean } = {}
+  options: { relaxSkips?: boolean; relaxMood?: boolean } = {}
 ): boolean {
   if (!a.sessionId || !b.sessionId || a.sessionId === b.sessionId) return false;
   if (a.status !== 'searching' || b.status !== 'searching') return false;
@@ -111,6 +165,15 @@ export function isCompatiblePair(
   // Bidirectional filter satisfaction
   if (a.filterPreference === 'verified_only' && b.badge !== 'verified') return false;
   if (b.filterPreference === 'verified_only' && a.badge !== 'verified') return false;
+
+  // Mood preference check (strict initially, relaxes automatically if lobby is quiet)
+  if (!options.relaxMood) {
+    const moodA = a.mood ?? 'any';
+    const moodB = b.mood ?? 'any';
+    if (moodA !== 'any' && moodB !== 'any' && moodA !== moodB) {
+      return false;
+    }
+  }
 
   // Skip cooldown (avoid immediate re-matching after clicking Next)
   if (!options.relaxSkips) {
@@ -124,16 +187,11 @@ export function isCompatiblePair(
 
 /**
  * Pure deterministic canonical pairing function executed identically by every searching client.
- *
- * Guarantees:
- * 1. Global deterministic ordering `(joinedBucket, sessionId)` produces identical pairs everywhere.
- * 2. Strict lexicographical tie-breaker: ONLY `mySessionId < peer.sessionId` acts as initiator.
- * 3. Eliminates double-matching and cross-proposal deadlocks without any server or DB lock.
  */
 export function findDeterministicMatch(
   mySessionId: string,
   snapshot: LobbyPresenceUser[],
-  options: { relaxSkips?: boolean; backoffPeerIds?: Set<string> } = {}
+  options: { relaxSkips?: boolean; relaxMood?: boolean; backoffPeerIds?: Set<string> } = {}
 ): { peer: LobbyPresenceUser; role: 'initiator' | 'responder' } | null {
   const backoff = options.backoffPeerIds;
 
@@ -159,7 +217,14 @@ export function findDeterministicMatch(
     for (let j = i + 1; j < pool.length; j++) {
       const b = pool[j];
       if (matched.has(b.sessionId)) continue;
-      if (!isCompatiblePair(a, b, { relaxSkips: options.relaxSkips })) continue;
+      if (
+        !isCompatiblePair(a, b, {
+          relaxSkips: options.relaxSkips,
+          relaxMood: options.relaxMood,
+        })
+      ) {
+        continue;
+      }
 
       matched.add(a.sessionId);
       matched.add(b.sessionId);
@@ -178,9 +243,11 @@ export function findDeterministicMatch(
 }
 
 const HANDSHAKE_TIMEOUT_MS = 2500;
-const HEARTBEAT_INTERVAL_MS = 10000;
+const HEARTBEAT_INTERVAL_MS = 8000;
 const PEER_STALE_TIMEOUT_MS = 26000;
+const MOOD_RELAX_AFTER_MS = 12000;
 const SKIP_RELAX_AFTER_MS = 15000;
+const REJOIN_WAIT_TIMEOUT_MS = 5500;
 
 export class MatchmakingEngine {
   private readonly supabase: SupabaseClient;
@@ -192,11 +259,14 @@ export class MatchmakingEngine {
 
   private badge: UserBadge = 'guest';
   private filterPreference: FilterPreference = 'everyone';
+  private mood: ChatMood = 'any';
   private deviceHash = '';
+  private ticket: string | undefined = undefined;
   private status: LobbyUserStatus = 'idle';
   private inRoom = false;
 
   private searchStartedAt = 0;
+  private moodRelaxNotified = false;
   private lockedPeerId: string | null = null;
   private activePeer: MatchedPeerInfo | null = null;
 
@@ -204,17 +274,27 @@ export class MatchmakingEngine {
   private backoffPeers = new Map<string, number>();
 
   private syncDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private moodRelaxTimer: ReturnType<typeof setTimeout> | null = null;
+  private skipRelaxTimer: ReturnType<typeof setTimeout> | null = null;
   private handshakeTimer: ReturnType<typeof setTimeout> | null = null;
   private heartbeatInterval: ReturnType<typeof setInterval> | null = null;
   private staleCheckInterval: ReturnType<typeof setInterval> | null = null;
   private peerTypingClearTimer: ReturnType<typeof setTimeout> | null = null;
+  private rejoinAckResolver: ((ok: boolean) => void) | null = null;
   private lastPeerActivityAt = 0;
   private destroyed = false;
 
-  constructor(supabase: SupabaseClient, callbacks: MatchmakingCallbacks) {
+  constructor(
+    supabase: SupabaseClient,
+    callbacks: MatchmakingCallbacks,
+    existingSessionId?: string
+  ) {
     this.supabase = supabase;
     this.callbacks = callbacks;
-    this.sessionId = generateEphemeralId();
+    this.sessionId =
+      existingSessionId && existingSessionId.length >= 8
+        ? existingSessionId
+        : generateEphemeralId();
   }
 
   private activeRecentSkipIds(): string[] {
@@ -241,7 +321,9 @@ export class MatchmakingEngine {
       sessionId: this.sessionId,
       badge: this.badge,
       filterPreference: this.badge === 'verified' ? this.filterPreference : 'everyone',
+      mood: this.mood,
       deviceHash: this.deviceHash,
+      ticket: this.badge === 'verified' ? this.ticket : undefined,
       status: this.status,
       joinedBucket: Math.floor((this.searchStartedAt || Date.now()) / 5000),
       recentSkips: this.activeRecentSkipIds(),
@@ -298,22 +380,38 @@ export class MatchmakingEngine {
     }
   }
 
+  private clearSearchTimers(): void {
+    if (this.moodRelaxTimer) {
+      clearTimeout(this.moodRelaxTimer);
+      this.moodRelaxTimer = null;
+    }
+    if (this.skipRelaxTimer) {
+      clearTimeout(this.skipRelaxTimer);
+      this.skipRelaxTimer = null;
+    }
+  }
+
   public async startSearching(
     badge: UserBadge,
     filterPreference: FilterPreference,
-    deviceHash: string
+    deviceHash: string,
+    options: { mood?: ChatMood; ticket?: string } = {}
   ): Promise<void> {
     if (this.destroyed) return;
+    this.clearSearchTimers();
     await this.teardownRoom(false);
 
     this.badge = badge;
     this.filterPreference = badge === 'verified' ? filterPreference : 'everyone';
+    this.mood = options.mood ?? 'any';
+    this.ticket = badge === 'verified' ? options.ticket : undefined;
     this.deviceHash = deviceHash;
     this.inRoom = false;
     this.lockedPeerId = null;
     this.activePeer = null;
     this.status = 'searching';
     this.searchStartedAt = Date.now();
+    this.moodRelaxNotified = false;
 
     if (!this.lobbyChannel) {
       await this.connectLobby(deviceHash);
@@ -321,17 +419,118 @@ export class MatchmakingEngine {
       await this.trackPresence();
     }
 
-    // Run an immediate match attempt on current Presence snapshot
+    // Automatically relax mood filter after 12s so users never stall in a quiet mood queue
+    if (this.mood !== 'any') {
+      this.moodRelaxTimer = setTimeout(() => {
+        if (!this.destroyed && this.status === 'searching' && !this.inRoom) {
+          void this.relaxMoodNow();
+        }
+      }, MOOD_RELAX_AFTER_MS);
+    }
+
+    this.skipRelaxTimer = setTimeout(() => {
+      if (!this.destroyed && this.status === 'searching' && !this.inRoom) {
+        this.scheduleMatchEvaluation();
+      }
+    }, SKIP_RELAX_AFTER_MS + 200);
+
+    this.scheduleMatchEvaluation();
+  }
+
+  /** Switches an active search from a specific mood to `'any'` immediately */
+  public async relaxMoodNow(): Promise<void> {
+    if (this.destroyed || this.status !== 'searching' || this.inRoom) return;
+    if (this.mood === 'any') return;
+    this.mood = 'any';
+    if (!this.moodRelaxNotified) {
+      this.moodRelaxNotified = true;
+      this.callbacks.onMoodRelaxed?.();
+    }
+    await this.trackPresence();
     this.scheduleMatchEvaluation();
   }
 
   public async cancelSearching(): Promise<void> {
     if (this.destroyed) return;
+    this.clearSearchTimers();
     this.clearHandshakeTimer();
     this.lockedPeerId = null;
     this.status = 'idle';
     await this.teardownRoom(false);
     await this.trackPresence();
+  }
+
+  /**
+   * Attempts to seamlessly rejoin a previous room after a quick page reload or transient drop.
+   * Returns true if the peer responds within REJOIN_WAIT_TIMEOUT_MS.
+   */
+  public async rejoinRoom(
+    peer: MatchedPeerInfo,
+    badge: UserBadge,
+    filterPreference: FilterPreference,
+    deviceHash: string,
+    ticket?: string
+  ): Promise<boolean> {
+    if (this.destroyed) return false;
+    this.clearSearchTimers();
+    this.clearHandshakeTimer();
+
+    this.badge = badge;
+    this.filterPreference = badge === 'verified' ? filterPreference : 'everyone';
+    this.mood = peer.mood ?? 'any';
+    this.ticket = badge === 'verified' ? ticket : undefined;
+    this.deviceHash = deviceHash;
+    this.activePeer = peer;
+    this.lockedPeerId = peer.sessionId;
+    this.status = 'chatting';
+
+    try {
+      await this.subscribePrivateRoom(peer.roomId, 'responder', peer.sessionId, peer);
+      this.inRoom = true;
+      this.lastPeerActivityAt = Date.now();
+      await this.trackPresence(true);
+      this.startRoomHeartbeat();
+
+      const confirmed = await new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => {
+          if (this.rejoinAckResolver) {
+            this.rejoinAckResolver = null;
+            resolve(false);
+          }
+        }, REJOIN_WAIT_TIMEOUT_MS);
+
+        this.rejoinAckResolver = (ok: boolean) => {
+          clearTimeout(timer);
+          this.rejoinAckResolver = null;
+          resolve(ok);
+        };
+
+        void this.roomChannel?.send({
+          type: 'broadcast',
+          event: 'ROOM_REJOIN',
+          payload: {
+            from: this.sessionId,
+            roomId: peer.roomId,
+          } satisfies RoomRejoinPayload,
+        });
+      });
+
+      if (!confirmed && !this.destroyed) {
+        await this.handleRemoteDisconnect('timeout');
+      }
+      return confirmed;
+    } catch {
+      await this.handleRemoteDisconnect('timeout');
+      return false;
+    }
+  }
+
+  private resolvePendingRejoin(ok: boolean): void {
+    if (this.rejoinAckResolver) {
+      const fn = this.rejoinAckResolver;
+      this.rejoinAckResolver = null;
+      fn(ok);
+    }
   }
 
   private getLobbySnapshot(): LobbyPresenceUser[] {
@@ -374,9 +573,13 @@ export class MatchmakingEngine {
     }
 
     const snapshot = this.getLobbySnapshot();
-    const relaxSkips = Date.now() - this.searchStartedAt > SKIP_RELAX_AFTER_MS;
+    const elapsed = Date.now() - this.searchStartedAt;
+    const relaxSkips = elapsed > SKIP_RELAX_AFTER_MS;
+    const relaxMood = this.mood === 'any' || elapsed > MOOD_RELAX_AFTER_MS;
+
     const result = findDeterministicMatch(this.sessionId, snapshot, {
       relaxSkips,
+      relaxMood,
       backoffPeerIds: this.activeBackoffSet(),
     });
 
@@ -411,7 +614,9 @@ export class MatchmakingEngine {
           from: this.sessionId,
           to: peer.sessionId,
           badge: this.badge,
+          mood: this.mood,
           deviceHash: this.deviceHash,
+          ticket: this.badge === 'verified' ? this.ticket : undefined,
         } satisfies MatchProposePayload,
       });
     } catch {
@@ -440,7 +645,11 @@ export class MatchmakingEngine {
     }
 
     // Verify filter compatibility on responder side
-    if (this.badge === 'verified' && this.filterPreference === 'verified_only' && payload.badge !== 'verified') {
+    if (
+      this.badge === 'verified' &&
+      this.filterPreference === 'verified_only' &&
+      payload.badge !== 'verified'
+    ) {
       void this.lobbyChannel?.send({
         type: 'broadcast',
         event: 'MATCH_BUSY',
@@ -453,12 +662,16 @@ export class MatchmakingEngine {
     this.status = 'handshaking';
     await this.trackPresence();
 
+    const sharedMood = resolveSharedMood(this.mood, payload.mood);
+
     try {
       await this.subscribePrivateRoom(payload.roomId, 'responder', payload.from, {
         sessionId: payload.from,
         badge: payload.badge,
         deviceHash: payload.deviceHash,
         roomId: payload.roomId,
+        mood: sharedMood,
+        ticket: payload.ticket,
       });
 
       this.startHandshakeTimeout(payload.from);
@@ -471,7 +684,9 @@ export class MatchmakingEngine {
           from: this.sessionId,
           to: payload.from,
           badge: this.badge,
+          mood: this.mood,
           deviceHash: this.deviceHash,
+          ticket: this.badge === 'verified' ? this.ticket : undefined,
         } satisfies RoomHandshakePayload,
       });
     } catch {
@@ -540,6 +755,8 @@ export class MatchmakingEngine {
           badge: data.badge,
           deviceHash: data.deviceHash,
           roomId,
+          mood: resolveSharedMood(this.mood, data.mood),
+          ticket: data.ticket,
         });
       })
       .on('broadcast', { event: 'ROOM_CONFIRM' }, ({ payload }) => {
@@ -552,14 +769,36 @@ export class MatchmakingEngine {
           badge: data.badge,
           deviceHash: data.deviceHash,
           roomId,
+          mood: resolveSharedMood(this.mood, data.mood),
+          ticket: data.ticket,
         };
         void this.finalizeRoomConnection(peerInfo);
+      })
+      .on('broadcast', { event: 'ROOM_REJOIN' }, ({ payload }) => {
+        if (!this.inRoom) return;
+        const data = payload as RoomRejoinPayload;
+        if (!data || data.from === this.sessionId) return;
+        this.lastPeerActivityAt = Date.now();
+        this.resolvePendingRejoin(true);
+        void this.roomChannel?.send({
+          type: 'broadcast',
+          event: 'ROOM_REJOIN_ACK',
+          payload: { from: this.sessionId, roomId } satisfies RoomRejoinPayload,
+        });
+      })
+      .on('broadcast', { event: 'ROOM_REJOIN_ACK' }, ({ payload }) => {
+        if (!this.inRoom) return;
+        const data = payload as RoomRejoinPayload;
+        if (!data || data.from === this.sessionId) return;
+        this.lastPeerActivityAt = Date.now();
+        this.resolvePendingRejoin(true);
       })
       .on('broadcast', { event: 'CHAT_MSG' }, ({ payload }) => {
         if (!this.inRoom) return;
         const msg = payload as IncomingChatPacket;
         if (!msg || msg.from === this.sessionId) return;
         this.lastPeerActivityAt = Date.now();
+        this.resolvePendingRejoin(true);
         this.callbacks.onPeerTyping(false);
         this.callbacks.onMessage(msg);
       })
@@ -568,6 +807,7 @@ export class MatchmakingEngine {
         const data = payload as TypingPayload;
         if (!data || data.from === this.sessionId) return;
         this.lastPeerActivityAt = Date.now();
+        this.resolvePendingRejoin(true);
         this.callbacks.onPeerTyping(Boolean(data.isTyping));
 
         if (this.peerTypingClearTimer) clearTimeout(this.peerTypingClearTimer);
@@ -589,17 +829,36 @@ export class MatchmakingEngine {
           return;
         }
         this.lastPeerActivityAt = Date.now();
+        this.resolvePendingRejoin(true);
         this.callbacks.onMessagesSeen(data);
+      })
+      .on('broadcast', { event: 'MSG_REACT' }, ({ payload }) => {
+        if (!this.inRoom) return;
+        const data = payload as MessageReactionPacket;
+        if (!data || data.from === this.sessionId || !data.messageId) return;
+        this.lastPeerActivityAt = Date.now();
+        this.resolvePendingRejoin(true);
+        this.callbacks.onMessageReaction(data);
+      })
+      .on('broadcast', { event: 'GAME_EVENT' }, ({ payload }) => {
+        if (!this.inRoom) return;
+        const data = payload as GameEventPacket;
+        if (!data || data.from === this.sessionId || !data.game) return;
+        this.lastPeerActivityAt = Date.now();
+        this.resolvePendingRejoin(true);
+        this.callbacks.onGameEvent(data);
       })
       .on('broadcast', { event: 'HEARTBEAT' }, () => {
         if (this.inRoom) {
           this.lastPeerActivityAt = Date.now();
+          this.resolvePendingRejoin(true);
         }
       })
       .on('broadcast', { event: 'PEER_LEFT' }, ({ payload }) => {
         if (!this.inRoom) return;
         const data = payload as PeerLeftPayload;
         if (data?.from === this.sessionId) return;
+        this.resolvePendingRejoin(false);
         void this.handleRemoteDisconnect(data?.reason ?? 'exit');
       });
 
@@ -626,13 +885,16 @@ export class MatchmakingEngine {
         from: this.sessionId,
         to: peer.sessionId,
         badge: this.badge,
+        mood: this.mood,
         deviceHash: this.deviceHash,
+        ticket: this.badge === 'verified' ? this.ticket : undefined,
       } satisfies RoomHandshakePayload,
     });
     await this.finalizeRoomConnection(peer);
   }
 
   private async finalizeRoomConnection(peer: MatchedPeerInfo): Promise<void> {
+    this.clearSearchTimers();
     this.clearHandshakeTimer();
     this.inRoom = true;
     this.activePeer = peer;
@@ -685,6 +947,7 @@ export class MatchmakingEngine {
     reason: 'skip' | 'exit' | 'timeout' | 'banned'
   ): Promise<void> {
     this.stopRoomHeartbeat();
+    this.resolvePendingRejoin(false);
     this.inRoom = false;
     this.lockedPeerId = null;
     await this.teardownRoom(false);
@@ -692,7 +955,11 @@ export class MatchmakingEngine {
     this.callbacks.onPeerDisconnected(reason);
   }
 
-  public async sendChatMessage(id: string, text: string): Promise<boolean> {
+  public async sendChatMessage(
+    id: string,
+    text: string,
+    replyTo?: ChatReplyPayload
+  ): Promise<boolean> {
     if (!this.inRoom || !this.roomChannel) return false;
     const resp = await this.roomChannel.send({
       type: 'broadcast',
@@ -702,6 +969,7 @@ export class MatchmakingEngine {
         from: this.sessionId,
         text,
         ts: Date.now(),
+        ...(replyTo ? { replyTo } : {}),
       } satisfies IncomingChatPacket,
     });
     return resp === 'ok';
@@ -729,6 +997,38 @@ export class MatchmakingEngine {
     });
   }
 
+  public sendMessageReaction(messageId: string, emoji: string | null): void {
+    if (!this.inRoom || !this.roomChannel) return;
+    void this.roomChannel.send({
+      type: 'broadcast',
+      event: 'MSG_REACT',
+      payload: {
+        from: this.sessionId,
+        messageId,
+        emoji,
+      } satisfies MessageReactionPacket,
+    });
+  }
+
+  public sendGameEvent(
+    game: MiniGameId,
+    action: string,
+    payload?: Record<string, unknown>
+  ): void {
+    if (!this.inRoom || !this.roomChannel) return;
+    void this.roomChannel.send({
+      type: 'broadcast',
+      event: 'GAME_EVENT',
+      payload: {
+        from: this.sessionId,
+        game,
+        action,
+        payload,
+        ts: Date.now(),
+      } satisfies GameEventPacket,
+    });
+  }
+
   public async leaveRoom(reason: 'skip' | 'exit' | 'banned'): Promise<void> {
     if (this.activePeer && reason === 'skip') {
       this.recentSkips.push({
@@ -736,6 +1036,7 @@ export class MatchmakingEngine {
         expiresAt: Date.now() + 30000,
       });
     }
+    this.resolvePendingRejoin(false);
     this.inRoom = false;
     this.lockedPeerId = null;
     this.activePeer = null;
@@ -772,13 +1073,15 @@ export class MatchmakingEngine {
     }
   }
 
-  public async destroy(): Promise<void> {
+  public async destroy(notifyPeer = false): Promise<void> {
     if (this.destroyed) return;
     this.destroyed = true;
 
+    this.clearSearchTimers();
+    this.resolvePendingRejoin(false);
     if (this.syncDebounceTimer) clearTimeout(this.syncDebounceTimer);
     this.clearHandshakeTimer();
-    await this.teardownRoom(this.inRoom, 'exit');
+    await this.teardownRoom(notifyPeer && this.inRoom, 'exit');
 
     const lobby = this.lobbyChannel;
     this.lobbyChannel = null;

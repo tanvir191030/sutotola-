@@ -84,7 +84,7 @@ export default function AboutPage() {
         </section>
 
         <footer className="text-center text-xs text-[var(--muted)]">
-          শিক্ষার্থীদের তৈরি • BUTEX এর অফিসিয়াল সাইট নয়
+          Crafted by Tanvir • BUTEX এর অফিসিয়াল সাইট নয়
         </footer>
       </main>
     </div>
