@@ -278,16 +278,35 @@ export function LandingShell() {
       <TopBar />
 
       {/* Floating Hero Stack in Upper Open Sky (Leaves BUTEX Building Unobstructed!) */}
-      <main className="relative z-10 mx-auto flex w-full max-w-[40rem] flex-1 flex-col items-center justify-start px-4 pt-4 text-center sm:pt-8">
+      <main className="chat-scroll relative z-10 mx-auto flex min-h-0 w-full max-w-[40rem] flex-1 flex-col items-center justify-start overflow-y-auto px-4 pt-3 pb-3 text-center sm:pt-7">
         {/* Poetic Bengali Headline */}
         <h1 className="sky-halo animate-rise text-balance text-[clamp(1.65rem,5.4vw,2.65rem)] font-semibold leading-[1.2] text-[var(--text)]">
           {BN_COPY.landing.heroTitle}
         </h1>
 
+        {/* High-Contrast Live Online Counter Pill */}
+        <div
+          className="editorial-pill animate-rise mt-2.5 inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[13px] font-semibold text-[var(--text)] sm:mt-3 sm:text-sm"
+          style={{ '--delay': '40ms' } as React.CSSProperties}
+          aria-live="polite"
+        >
+          <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+            <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span>এখন</span>
+            <span className="tabular-nums rounded-md bg-emerald-500/18 px-2 py-0.5 text-[15px] font-bold leading-none text-emerald-700 ring-1 ring-emerald-500/30 dark:bg-emerald-400/22 dark:text-emerald-200 dark:ring-emerald-300/35 sm:text-base">
+              {toBengaliDigits(chat.onlineCount)}
+            </span>
+            <span>জন সুতোতলায়</span>
+          </span>
+        </div>
+
         {/* Primary 2-Button Side-by-Side Choices (Badamtola `.choices` pattern) */}
         <div
-          className="animate-rise mt-4 grid w-full max-w-[22.5rem] grid-cols-2 gap-2.5 sm:mt-5"
-          style={{ '--delay': '70ms' } as React.CSSProperties}
+          className="animate-rise mt-3.5 grid w-full max-w-[22.5rem] grid-cols-2 gap-2.5 sm:mt-4"
+          style={{ '--delay': '80ms' } as React.CSSProperties}
         >
           <button
             type="button"
@@ -338,21 +357,12 @@ export function LandingShell() {
           </div>
         </div>
 
-        {/* Floating Online Count & Rotating Witty BUTEX Campus Joke Pill (`.note`) */}
+        {/* Rotating Witty BUTEX Campus Joke Pill (`.note`) */}
         <div
-          className="editorial-pill animate-rise mt-4 max-w-[26rem] rounded-[14px] px-4 py-2.5 text-center sm:mt-5"
+          className="editorial-pill animate-rise mt-3.5 max-w-[26rem] rounded-[14px] px-4 py-2 text-center sm:mt-4"
           style={{ '--delay': '210ms' } as React.CSSProperties}
         >
-          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text)] sm:text-[13px]">
-            <span className="h-2 w-2 rounded-full bg-emerald-500" />
-            <span className="tabular-nums">
-              {BN_COPY.landing.onlineTemplate.replace(
-                '{count}',
-                toBengaliDigits(chat.onlineCount)
-              )}
-            </span>
-          </div>
-          <p className="mt-0.5 text-[11.5px] leading-snug text-[var(--second)] sm:text-xs">
+          <p className="text-[12px] font-medium leading-snug text-[var(--text)]/90 sm:text-[13px]">
             {CAMPUS_ONE_LINERS[jokeIdx]}
           </p>
         </div>

@@ -11,6 +11,31 @@
  * ============================================================================ */
 
 :root,
+[data-light="night"] {
+  --sky: #17223a;
+  --sky-bottom: #21304f;
+  --bg: #141a18;
+  --paper: #101614;
+  --raised: #1e2623;
+  --press: #2a3430;
+  --line-soft: #26302c;
+  --pill-border: rgba(148, 179, 214, 0.28);
+  --text: #f4f7f6;
+  --second: #b7c4be;
+  --muted: #8f9e98;
+  --accent: #22795a;
+  --accent-press: #1b644a;
+  --on-accent: #ffffff;
+  --danger: #f0837b;
+  --verified: #6cb8ee;
+  --label: rgba(23, 34, 58, 0.92);
+  --top-pill: rgba(29, 42, 70, 0.95);
+  --lift: 0 8px 26px rgba(4, 8, 20, 0.55);
+  --lift-lg: 0 22px 54px rgba(2, 6, 18, 0.68);
+  --backdrop: rgba(4, 8, 18, 0.68);
+  --road: #24293a;
+}
+
 [data-light="day"] {
   --sky: #cfe6ec;
   --sky-bottom: #e5f3f5;
@@ -19,6 +44,7 @@
   --raised: #f1f4f2;
   --press: #e5eae7;
   --line-soft: #e3e8e5;
+  --pill-border: rgba(24, 32, 29, 0.12);
   --text: #18201d;
   --second: #525f5a;
   --muted: #687570;
@@ -27,7 +53,7 @@
   --on-accent: #ffffff;
   --danger: #b3261e;
   --verified: #1673b1;
-  --label: #ffffff;
+  --label: rgba(255, 255, 255, 0.95);
   --top-pill: rgba(255, 255, 255, 0.92);
   --lift: 0 6px 22px rgba(16, 34, 48, 0.14);
   --lift-lg: 0 18px 48px rgba(16, 34, 48, 0.22);
@@ -43,6 +69,7 @@
   --raised: #f3eee9;
   --press: #e8e1da;
   --line-soft: #e7dfd8;
+  --pill-border: rgba(31, 27, 24, 0.12);
   --text: #1f1b18;
   --second: #5b524b;
   --muted: #72675f;
@@ -51,36 +78,12 @@
   --on-accent: #ffffff;
   --danger: #b3261e;
   --verified: #1673b1;
-  --label: #fffdf9;
+  --label: rgba(255, 253, 249, 0.95);
   --top-pill: rgba(255, 251, 246, 0.92);
   --lift: 0 6px 22px rgba(48, 22, 10, 0.16);
   --lift-lg: 0 18px 48px rgba(48, 22, 10, 0.24);
   --backdrop: rgba(22, 14, 10, 0.56);
   --road: #4d4750;
-}
-
-[data-light="night"] {
-  --sky: #17223a;
-  --sky-bottom: #21304f;
-  --bg: #141a18;
-  --paper: #101614;
-  --raised: #1e2623;
-  --press: #2a3430;
-  --line-soft: #26302c;
-  --text: #f4f7f6;
-  --second: #b7c4be;
-  --muted: #8f9e98;
-  --accent: #22795a;
-  --accent-press: #1b644a;
-  --on-accent: #ffffff;
-  --danger: #f0837b;
-  --verified: #6cb8ee;
-  --label: #253356;
-  --top-pill: rgba(39, 53, 88, 0.96);
-  --lift: 0 6px 24px rgba(4, 8, 20, 0.48);
-  --lift-lg: 0 22px 54px rgba(2, 6, 18, 0.68);
-  --backdrop: rgba(4, 8, 18, 0.68);
-  --road: #24293a;
 }
 
 /* Smooth CSS View Transitions when cycling Day -> Evening -> Night */
@@ -118,14 +121,15 @@ body {
 .editorial-pill {
   background-color: var(--label);
   color: var(--text);
-  border: 1px solid var(--line-soft);
+  border: 1px solid var(--pill-border);
   box-shadow: var(--lift);
+  backdrop-filter: blur(10px);
 }
 
 .top-pill {
   background-color: var(--top-pill);
   color: var(--text);
-  border: 1px solid var(--line-soft);
+  border: 1px solid var(--pill-border);
   box-shadow: var(--lift);
   backdrop-filter: blur(8px);
 }

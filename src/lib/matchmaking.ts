@@ -14,7 +14,7 @@ export const LOBBY_CHANNEL_NAME = 'butex-lobby';
 
 export type UserBadge = 'verified' | 'guest';
 export type FilterPreference = 'verified_only' | 'everyone';
-export type LobbyUserStatus = 'idle' | 'searching' | 'handshaking';
+export type LobbyUserStatus = 'idle' | 'searching' | 'handshaking' | 'chatting';
 
 export interface LobbyPresenceUser {
   sessionId: string;
@@ -40,10 +40,17 @@ export interface IncomingChatPacket {
   ts: number;
 }
 
+export interface MessageSeenPacket {
+  from: string;
+  messageIds: string[];
+  seenAt: number;
+}
+
 export interface MatchmakingCallbacks {
   onOnlineCountChange: (count: number) => void;
   onMatched: (peer: MatchedPeerInfo) => void;
   onMessage: (packet: IncomingChatPacket) => void;
+  onMessagesSeen: (packet: MessageSeenPacket) => void;
   onPeerTyping: (isTyping: boolean) => void;
   onPeerDisconnected: (reason: 'skip' | 'exit' | 'timeout' | 'banned') => void;
 }
@@ -282,8 +289,8 @@ export class MatchmakingEngine {
     });
   }
 
-  private async trackPresence(): Promise<void> {
-    if (!this.lobbyChannel || this.destroyed || this.inRoom) return;
+  private async trackPresence(force = false): Promise<void> {
+    if (!this.lobbyChannel || this.destroyed || (this.inRoom && !force)) return;
     try {
       await this.lobbyChannel.track(this.buildPresencePayload());
     } catch {
@@ -570,6 +577,20 @@ export class MatchmakingEngine {
           }, 3200);
         }
       })
+      .on('broadcast', { event: 'MSG_SEEN' }, ({ payload }) => {
+        if (!this.inRoom) return;
+        const data = payload as MessageSeenPacket;
+        if (
+          !data ||
+          data.from === this.sessionId ||
+          !Array.isArray(data.messageIds) ||
+          data.messageIds.length === 0
+        ) {
+          return;
+        }
+        this.lastPeerActivityAt = Date.now();
+        this.callbacks.onMessagesSeen(data);
+      })
       .on('broadcast', { event: 'HEARTBEAT' }, () => {
         if (this.inRoom) {
           this.lastPeerActivityAt = Date.now();
@@ -615,15 +636,11 @@ export class MatchmakingEngine {
     this.clearHandshakeTimer();
     this.inRoom = true;
     this.activePeer = peer;
-    this.status = 'idle';
+    this.status = 'chatting';
     this.lastPeerActivityAt = Date.now();
 
-    // Untrack from lobby immediately to eliminate Presence churn during active 1:1 chat
-    try {
-      await this.lobbyChannel?.untrack();
-    } catch {
-      // Ignore untrack error
-    }
+    // Keep user tracked as 'chatting' so live online count includes active chatters without matchmaking interference
+    await this.trackPresence(true);
 
     this.startRoomHeartbeat();
     this.callbacks.onMatched(peer);
@@ -696,6 +713,19 @@ export class MatchmakingEngine {
       type: 'broadcast',
       event: 'TYPING',
       payload: { from: this.sessionId, isTyping } satisfies TypingPayload,
+    });
+  }
+
+  public sendMessagesSeen(messageIds: string[]): void {
+    if (!this.inRoom || !this.roomChannel || messageIds.length === 0) return;
+    void this.roomChannel.send({
+      type: 'broadcast',
+      event: 'MSG_SEEN',
+      payload: {
+        from: this.sessionId,
+        messageIds,
+        seenAt: Date.now(),
+      } satisfies MessageSeenPacket,
     });
   }
 

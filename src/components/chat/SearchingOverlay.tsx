@@ -133,10 +133,20 @@ export function SearchingOverlay({
           >
             {BN_COPY.searching.cancelCta}
           </button>
-          <div className="editorial-pill inline-flex h-10 items-center gap-2 rounded-[12px] px-4 text-xs font-medium text-[var(--second)]">
-            <span className="h-2 w-2 rounded-full bg-emerald-500" />
-            <span className="tabular-nums">
-              {BN_COPY.landing.onlineTemplate.replace('{count}', toBengaliDigits(onlineCount))}
+          <div
+            className="editorial-pill inline-flex h-10 items-center gap-2 rounded-[12px] px-3.5 text-xs font-semibold text-[var(--text)] sm:text-[13px]"
+            aria-live="polite"
+          >
+            <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span>এখন</span>
+              <span className="tabular-nums rounded-md bg-emerald-500/18 px-1.5 py-0.5 text-sm font-bold leading-none text-emerald-700 ring-1 ring-emerald-500/30 dark:bg-emerald-400/22 dark:text-emerald-200 dark:ring-emerald-300/35">
+                {toBengaliDigits(onlineCount)}
+              </span>
+              <span>জন সুতোতলায়</span>
             </span>
           </div>
         </div>

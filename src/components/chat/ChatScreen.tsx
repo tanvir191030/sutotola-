@@ -8,6 +8,8 @@ import {
   BadgeCheck,
   Bike,
   BookOpen,
+  Check,
+  CheckCheck,
   CheckCircle2,
   Coffee,
   MoreVertical,
@@ -235,6 +237,14 @@ export function ChatScreen({
 
   const charCount = [...inputText].length;
 
+  // Find index of the latest self message to show clear Bengali "দেখেছে" / "পাঠানো হয়েছে" receipt underneath
+  const lastSelfMessageIndex = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].sender === 'self') return i;
+    }
+    return -1;
+  }, [messages]);
+
   /** Shared "Ke ke ache" + "Theme" content used in Desktop Sidebar AND Mobile Dialog */
   const sidebarContent = (
     <div className="flex flex-col gap-5">
@@ -260,12 +270,20 @@ export function ChatScreen({
                     />
                   )}
                 </div>
-                <p className="text-xs text-[var(--second)]">
+                <p
+                  className={`text-xs ${
+                    !peerDisconnected && peerTyping
+                      ? 'font-medium text-[var(--accent)]'
+                      : 'text-[var(--second)]'
+                  }`}
+                >
                   {peerDisconnected
                     ? BN_COPY.chat.statusAway
-                    : peerTier === 'verified'
-                      ? BN_COPY.header.verifiedBadge
-                      : BN_COPY.header.guestBadge}
+                    : peerTyping
+                      ? BN_COPY.chat.statusTyping
+                      : peerTier === 'verified'
+                        ? BN_COPY.header.verifiedBadge
+                        : BN_COPY.header.guestBadge}
                 </p>
               </div>
             </div>
@@ -382,7 +400,13 @@ export function ChatScreen({
                         />
                       )}
                     </div>
-                    <p className="truncate text-[11.5px] leading-tight text-[var(--second)]">
+                    <p
+                      className={`truncate text-[11.5px] leading-tight ${
+                        !peerDisconnected && peerTyping
+                          ? 'font-semibold text-[var(--accent)]'
+                          : 'text-[var(--second)]'
+                      }`}
+                    >
                       {peerDisconnected
                         ? BN_COPY.chat.statusAway
                         : peerTyping
@@ -488,8 +512,10 @@ export function ChatScreen({
                 </div>
 
                 {/* Message Bubbles */}
-                {messages.map((msg) => {
+                {messages.map((msg, idx) => {
                   const isSelf = msg.sender === 'self';
+                  const isSeen = msg.status === 'seen';
+                  const isLastSelf = isSelf && idx === lastSelfMessageIndex;
                   return (
                     <div
                       key={msg.id}
@@ -507,13 +533,47 @@ export function ChatScreen({
                       >
                         <p className="break-words whitespace-pre-wrap">{msg.text}</p>
                         <span
-                          className={`mt-1 block text-right text-[10px] tabular-nums ${
-                            isSelf ? 'text-white/75' : 'text-[var(--muted)]'
+                          className={`mt-1 flex items-center justify-end gap-1 text-[10px] tabular-nums ${
+                            isSelf ? 'text-white/80' : 'text-[var(--muted)]'
                           }`}
                         >
-                          {msg.timeBn}
+                          <span>{msg.timeBn}</span>
+                          {isSelf &&
+                            (isSeen ? (
+                              <CheckCheck
+                                className="h-3.5 w-3.5 text-sky-200"
+                                aria-label={BN_COPY.chat.msgSeen}
+                              />
+                            ) : (
+                              <Check
+                                className="h-3.5 w-3.5 text-white/70"
+                                aria-label={BN_COPY.chat.msgSent}
+                              />
+                            ))}
                         </span>
                       </div>
+                      {isLastSelf && (
+                        <span
+                          className={`mt-1 mr-1 inline-flex items-center gap-1 text-[11px] font-medium ${
+                            isSeen ? 'text-[var(--verified)]' : 'text-[var(--muted)]'
+                          }`}
+                        >
+                          {isSeen ? (
+                            <>
+                              <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>
+                                {BN_COPY.chat.msgSeen}
+                                {msg.seenTimeBn ? ` • ${msg.seenTimeBn}` : ''}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <Check className="h-3 w-3" aria-hidden="true" />
+                              <span>{BN_COPY.chat.msgSent}</span>
+                            </>
+                          )}
+                        </span>
+                      )}
                     </div>
                   );
                 })}
@@ -625,6 +685,10 @@ export function ChatScreen({
                       value={inputText}
                       onChange={handleInputChange}
                       onKeyDown={handleKeyDown}
+                      onBlur={() => {
+                        if (typingStopTimerRef.current) clearTimeout(typingStopTimerRef.current);
+                        onTypingChange(false);
+                      }}
                       onPaste={handlePaste}
                       placeholder={
                         peerDisconnected

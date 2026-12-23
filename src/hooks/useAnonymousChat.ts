@@ -23,6 +23,8 @@ export interface EphemeralChatMessage {
   sender: 'self' | 'peer';
   text: string;
   timeBn: string;
+  status?: 'sent' | 'seen';
+  seenTimeBn?: string;
 }
 
 export interface BanState {
@@ -111,8 +113,12 @@ export function useAnonymousChat() {
   const lastSentAtRef = useRef<number>(0);
   const lastPeerMsgAtRef = useRef<number>(0);
   const lastTypingEmitAtRef = useRef<number>(0);
+  const lastTypingStateRef = useRef<boolean>(false);
   const recentSelfTextsRef = useRef<string[]>([]);
   const recentPeerTextsRef = useRef<string[]>([]);
+  const unseenPeerMsgIdsRef = useRef<string[]>([]);
+  const seenFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mockSeenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mockSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -131,6 +137,39 @@ export function useAnonymousChat() {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setToast(null);
   }, []);
+
+  const flushPendingSeen = useCallback(() => {
+    if (seenFlushTimerRef.current) {
+      clearTimeout(seenFlushTimerRef.current);
+      seenFlushTimerRef.current = null;
+    }
+    if (
+      typeof document !== 'undefined' &&
+      document.visibilityState !== 'visible'
+    ) {
+      return;
+    }
+    const pending = unseenPeerMsgIdsRef.current;
+    if (pending.length === 0 || !engineRef.current) return;
+    unseenPeerMsgIdsRef.current = [];
+    engineRef.current.sendMessagesSeen(pending);
+  }, []);
+
+  const scheduleSeenFlush = useCallback(
+    (delayMs = 220) => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState !== 'visible'
+      ) {
+        return;
+      }
+      if (seenFlushTimerRef.current) clearTimeout(seenFlushTimerRef.current);
+      seenFlushTimerRef.current = setTimeout(() => {
+        flushPendingSeen();
+      }, delayMs);
+    },
+    [flushPendingSeen]
+  );
 
   // 1. FingerprintJS + Server-Side Ban Check + Lobby Presence Initialization
   useEffect(() => {
@@ -180,8 +219,11 @@ export function useAnonymousChat() {
         onMatched: (matchedPeer) => {
           if (cancelled) return;
           lastPeerMsgAtRef.current = 0;
+          lastTypingStateRef.current = false;
+          lastTypingEmitAtRef.current = 0;
           recentSelfTextsRef.current = [];
           recentPeerTextsRef.current = [];
+          unseenPeerMsgIdsRef.current = [];
           setMessages([]);
           setPeerTyping(false);
           setPeer(matchedPeer);
@@ -201,15 +243,53 @@ export function useAnonymousChat() {
           lastPeerMsgAtRef.current = Date.now();
           recentPeerTextsRef.current = [...recentPeerTextsRef.current.slice(-2), packet.text];
 
+          const incomingId = packet.id || generateEphemeralId();
+          const nowBn = formatNowBengali();
+
           setMessages((prev) => [
-            ...prev,
+            // If peer just replied, any earlier self messages have definitely been seen
+            ...prev.map((m) =>
+              m.sender === 'self' && m.status !== 'seen'
+                ? { ...m, status: 'seen' as const, seenTimeBn: m.seenTimeBn ?? nowBn }
+                : m
+            ),
             {
-              id: packet.id || generateEphemeralId(),
+              id: incomingId,
               sender: 'peer',
               text: packet.text.trim(),
-              timeBn: formatNowBengali(),
+              timeBn: nowBn,
             },
           ]);
+
+          if (packet.id) {
+            unseenPeerMsgIdsRef.current.push(packet.id);
+            scheduleSeenFlush(220);
+          }
+        },
+        onMessagesSeen: (packet) => {
+          if (cancelled) return;
+          const seenSet = new Set(packet.messageIds);
+          const nowBn = formatNowBengali();
+
+          setMessages((prev) => {
+            let maxSeenIdx = -1;
+            for (let i = 0; i < prev.length; i++) {
+              if (prev[i].sender === 'self' && seenSet.has(prev[i].id)) {
+                maxSeenIdx = i;
+              }
+            }
+            if (maxSeenIdx === -1) return prev;
+
+            let changed = false;
+            const next = prev.map((m, idx) => {
+              if (m.sender === 'self' && idx <= maxSeenIdx && m.status !== 'seen') {
+                changed = true;
+                return { ...m, status: 'seen' as const, seenTimeBn: m.seenTimeBn ?? nowBn };
+              }
+              return m;
+            });
+            return changed ? next : prev;
+          });
         },
         onPeerTyping: (typing) => {
           if (!cancelled) setPeerTyping(typing);
@@ -228,28 +308,48 @@ export function useAnonymousChat() {
 
     void boot();
 
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        flushPendingSeen();
+      } else if (lastTypingStateRef.current && engineRef.current) {
+        lastTypingStateRef.current = false;
+        lastTypingEmitAtRef.current = 0;
+        engineRef.current.sendTyping(false);
+      }
+    };
+
     const handlePageExit = () => {
       void engineRef.current?.destroy();
     };
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
     window.addEventListener('pagehide', handlePageExit);
     window.addEventListener('beforeunload', handlePageExit);
 
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
       window.removeEventListener('pagehide', handlePageExit);
       window.removeEventListener('beforeunload', handlePageExit);
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (seenFlushTimerRef.current) clearTimeout(seenFlushTimerRef.current);
       if (mockSearchTimerRef.current) clearTimeout(mockSearchTimerRef.current);
+      if (mockSeenTimerRef.current) clearTimeout(mockSeenTimerRef.current);
       if (mockReplyTimerRef.current) clearTimeout(mockReplyTimerRef.current);
       void engineRef.current?.destroy();
       engineRef.current = null;
     };
-  }, []);
+  }, [flushPendingSeen, scheduleSeenFlush]);
 
   const clearMockTimers = useCallback(() => {
     if (mockSearchTimerRef.current) {
       clearTimeout(mockSearchTimerRef.current);
       mockSearchTimerRef.current = null;
+    }
+    if (mockSeenTimerRef.current) {
+      clearTimeout(mockSeenTimerRef.current);
+      mockSeenTimerRef.current = null;
     }
     if (mockReplyTimerRef.current) {
       clearTimeout(mockReplyTimerRef.current);
@@ -271,6 +371,9 @@ export function useAnonymousChat() {
       setMessages([]);
       recentSelfTextsRef.current = [];
       recentPeerTextsRef.current = [];
+      unseenPeerMsgIdsRef.current = [];
+      lastTypingStateRef.current = false;
+      lastTypingEmitAtRef.current = 0;
       setPhase('searching');
 
       // Live Supabase Realtime Presence Matchmaking
@@ -321,6 +424,13 @@ export function useAnonymousChat() {
 
   const endChat = useCallback(async () => {
     clearMockTimers();
+    if (seenFlushTimerRef.current) {
+      clearTimeout(seenFlushTimerRef.current);
+      seenFlushTimerRef.current = null;
+    }
+    unseenPeerMsgIdsRef.current = [];
+    lastTypingStateRef.current = false;
+    lastTypingEmitAtRef.current = 0;
     setPeerTyping(false);
     setPeer(null);
     setMessages([]);
@@ -332,6 +442,13 @@ export function useAnonymousChat() {
 
   const nextStranger = useCallback(async () => {
     clearMockTimers();
+    if (seenFlushTimerRef.current) {
+      clearTimeout(seenFlushTimerRef.current);
+      seenFlushTimerRef.current = null;
+    }
+    unseenPeerMsgIdsRef.current = [];
+    lastTypingStateRef.current = false;
+    lastTypingEmitAtRef.current = 0;
     setPeerTyping(false);
     if (engineRef.current) {
       await engineRef.current.leaveRoom('skip');
@@ -432,18 +549,34 @@ export function useAnonymousChat() {
           sender: 'self',
           text: trimmed,
           timeBn: formatNowBengali(),
+          status: 'sent',
         },
       ]);
 
       if (engineRef.current) {
+        lastTypingStateRef.current = false;
+        lastTypingEmitAtRef.current = 0;
         engineRef.current.sendTyping(false);
         await engineRef.current.sendChatMessage(msgId, trimmed);
         return true;
       }
 
-      // Local Preview Mode organic mock reply when Supabase isn't configured
+      // Local Preview Mode organic mock seen + typing + reply when Supabase isn't configured
+      if (mockSeenTimerRef.current) clearTimeout(mockSeenTimerRef.current);
       if (mockReplyTimerRef.current) clearTimeout(mockReplyTimerRef.current);
-      setPeerTyping(true);
+
+      mockSeenTimerRef.current = setTimeout(() => {
+        const seenAtBn = formatNowBengali();
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.sender === 'self' && m.status !== 'seen'
+              ? { ...m, status: 'seen', seenTimeBn: m.seenTimeBn ?? seenAtBn }
+              : m
+          )
+        );
+        setPeerTyping(true);
+      }, 550);
+
       mockReplyTimerRef.current = setTimeout(() => {
         setPeerTyping(false);
         setMessages((prev) => [
@@ -455,7 +588,7 @@ export function useAnonymousChat() {
             timeBn: formatNowBengali(),
           },
         ]);
-      }, 1200);
+      }, 1750);
       return true;
     },
     [banState.isBanned, banState.strikeCount, clearMockTimers, phase, showToast, triggerBanStrike]
@@ -465,9 +598,18 @@ export function useAnonymousChat() {
     (isTyping: boolean) => {
       if (phase !== 'connected' || !engineRef.current) return;
       const now = Date.now();
-      if (isTyping && now - lastTypingEmitAtRef.current < 1200) return;
-      lastTypingEmitAtRef.current = now;
-      engineRef.current.sendTyping(isTyping);
+      if (isTyping) {
+        // Always emit immediately on false -> true transition; throttle periodic true heartbeats
+        if (lastTypingStateRef.current && now - lastTypingEmitAtRef.current < 1100) return;
+        lastTypingStateRef.current = true;
+        lastTypingEmitAtRef.current = now;
+        engineRef.current.sendTyping(true);
+      } else {
+        if (!lastTypingStateRef.current) return;
+        lastTypingStateRef.current = false;
+        lastTypingEmitAtRef.current = 0;
+        engineRef.current.sendTyping(false);
+      }
     },
     [phase]
   );

@@ -32,12 +32,12 @@ export const viewport: Viewport = {
   ],
 };
 
-// Pre-hydration lighting init prevents flash across Day / Evening / Night modes
+// Pre-hydration lighting init prevents flash across Night (default) / Day / Evening modes
 const lightInitScript = `
 (function() {
   try {
-    var saved = localStorage.getItem('sutotola_light_v1');
-    var mode = (saved === 'day' || saved === 'evening' || saved === 'night') ? saved : 'day';
+    var saved = localStorage.getItem('sutotola_light_v2');
+    var mode = (saved === 'day' || saved === 'evening' || saved === 'night') ? saved : 'night';
     var root = document.documentElement;
     root.setAttribute('data-light', mode);
     if (mode === 'night') {
@@ -48,7 +48,10 @@ const lightInitScript = `
       root.style.colorScheme = 'light';
     }
   } catch (e) {
-    document.documentElement.setAttribute('data-light', 'day');
+    var root = document.documentElement;
+    root.setAttribute('data-light', 'night');
+    root.classList.add('dark');
+    root.style.colorScheme = 'dark';
   }
 })();
 `;
@@ -61,8 +64,8 @@ export default function RootLayout({
   return (
     <html
       lang="bn"
-      data-light="day"
-      className={`${poppins.variable} ${hindSiliguri.variable}`}
+      data-light="night"
+      className={`dark ${poppins.variable} ${hindSiliguri.variable}`}
       suppressHydrationWarning
     >
       <head>

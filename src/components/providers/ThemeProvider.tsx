@@ -14,8 +14,8 @@ interface ThemeContextValue {
   toggleTheme: () => void;
 }
 
-const STORAGE_KEY = 'sutotola_light_v1';
-const ORDER: readonly LightMode[] = ['day', 'evening', 'night'];
+const STORAGE_KEY = 'sutotola_light_v2';
+const ORDER: readonly LightMode[] = ['night', 'day', 'evening'];
 
 const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
 
@@ -57,18 +57,18 @@ function runWithViewTransition(fn: () => void) {
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [light, setLightState] = useState<LightMode>('day');
+  const [light, setLightState] = useState<LightMode>('night');
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem(STORAGE_KEY);
       const initial: LightMode =
-        saved === 'day' || saved === 'evening' || saved === 'night' ? saved : 'day';
+        saved === 'day' || saved === 'evening' || saved === 'night' ? saved : 'night';
       setLightState(initial);
       applyLightToDom(initial);
     } catch {
-      applyLightToDom('day');
+      applyLightToDom('night');
     }
     setMounted(true);
   }, []);

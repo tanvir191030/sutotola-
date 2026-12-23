@@ -153,6 +153,8 @@ export const BN_COPY = {
     menuAria: 'থিম, রিপোর্ট ও তথ্য',
     introFootnote: 'কোনো বার্তা সংরক্ষণ করা হয় না • শালীনতা বজায় রাখুন',
     typingIndicator: 'লিখছে...',
+    msgSent: 'পাঠানো হয়েছে',
+    msgSeen: 'দেখেছে',
     disconnectedNotice: 'অপরিচিত বন্ধু চ্যাট ছেড়ে চলে গেছে',
     disconnectedSub: 'চাইলে এখনই নতুন কারও সাথে আড্ডা শুরু করতে পারো।',
     inputPlaceholder: 'বার্তা লিখুন...',
