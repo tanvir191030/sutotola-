@@ -191,16 +191,31 @@ export function isCompatiblePair(
 export function findDeterministicMatch(
   mySessionId: string,
   snapshot: LobbyPresenceUser[],
-  options: { relaxSkips?: boolean; relaxMood?: boolean; backoffPeerIds?: Set<string> } = {}
+  options: {
+    relaxSkips?: boolean;
+    relaxMood?: boolean;
+    backoffPeerIds?: Set<string>;
+    blockedDeviceHashes?: Set<string>;
+    blockedSessionIds?: Set<string>;
+  } = {}
 ): { peer: LobbyPresenceUser; role: 'initiator' | 'responder' } | null {
   const backoff = options.backoffPeerIds;
+  const blockedHashes = options.blockedDeviceHashes;
+  const blockedSessions = options.blockedSessionIds;
 
   const pool = snapshot
     .filter(
       (u) =>
         u.status === 'searching' &&
         Boolean(u.sessionId) &&
-        !(backoff && u.sessionId !== mySessionId && backoff.has(u.sessionId))
+        !(backoff && u.sessionId !== mySessionId && backoff.has(u.sessionId)) &&
+        !(blockedSessions && u.sessionId !== mySessionId && blockedSessions.has(u.sessionId)) &&
+        !(
+          blockedHashes &&
+          u.sessionId !== mySessionId &&
+          Boolean(u.deviceHash) &&
+          blockedHashes.has(u.deviceHash)
+        )
     )
     .sort((a, b) =>
       a.joinedBucket !== b.joinedBucket
@@ -272,8 +287,13 @@ export class MatchmakingEngine {
 
   private recentSkips: Array<{ sessionId: string; expiresAt: number }> = [];
   private backoffPeers = new Map<string, number>();
+  private blockedDeviceHashes = new Set<string>();
+  private blockedSessionIds = new Set<string>();
 
   private syncDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private onlineCountThrottleTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastEmittedOnlineCount = -1;
+  private latestObservedOnlineCount = 1;
   private moodRelaxTimer: ReturnType<typeof setTimeout> | null = null;
   private skipRelaxTimer: ReturnType<typeof setTimeout> | null = null;
   private handshakeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -295,6 +315,28 @@ export class MatchmakingEngine {
       existingSessionId && existingSessionId.length >= 8
         ? existingSessionId
         : generateEphemeralId();
+  }
+
+  /** Loads or updates permanently blocked peer device hashes / session IDs */
+  public setBlockedPeers(deviceHashes: Iterable<string>, sessionIds: Iterable<string> = []): void {
+    this.blockedDeviceHashes = new Set(Array.from(deviceHashes).filter(Boolean));
+    this.blockedSessionIds = new Set(Array.from(sessionIds).filter(Boolean));
+  }
+
+  /** Permanently blocks a peer (by deviceHash & sessionId) from matching again */
+  public addBlockedPeer(deviceHash?: string, sessionId?: string): void {
+    if (deviceHash && deviceHash.length >= 16) {
+      this.blockedDeviceHashes.add(deviceHash);
+    }
+    if (sessionId && sessionId.length >= 8) {
+      this.blockedSessionIds.add(sessionId);
+    }
+  }
+
+  private isPeerBlocked(deviceHash?: string, sessionId?: string): boolean {
+    if (sessionId && this.blockedSessionIds.has(sessionId)) return true;
+    if (deviceHash && this.blockedDeviceHashes.has(deviceHash)) return true;
+    return false;
   }
 
   private activeRecentSkipIds(): string[] {
@@ -328,6 +370,15 @@ export class MatchmakingEngine {
       joinedBucket: Math.floor((this.searchStartedAt || Date.now()) / 5000),
       recentSkips: this.activeRecentSkipIds(),
     };
+  }
+
+  /** Updates deviceHash asynchronously once server ban-check resolves (enables parallel boot) */
+  public setDeviceHash(deviceHash: string): void {
+    if (this.destroyed || !deviceHash || this.deviceHash === deviceHash) return;
+    this.deviceHash = deviceHash;
+    if (this.lobbyChannel && !this.inRoom) {
+      void this.trackPresence();
+    }
   }
 
   /** Connects to `butex-lobby` Presence to track live online count immediately */
@@ -488,11 +539,28 @@ export class MatchmakingEngine {
       await this.subscribePrivateRoom(peer.roomId, 'responder', peer.sessionId, peer);
       this.inRoom = true;
       this.lastPeerActivityAt = Date.now();
-      await this.trackPresence(true);
       this.startRoomHeartbeat();
 
       const confirmed = await new Promise<boolean>((resolve) => {
+        const sendRejoinPing = () => {
+          void this.roomChannel?.send({
+            type: 'broadcast',
+            event: 'ROOM_REJOIN',
+            payload: {
+              from: this.sessionId,
+              roomId: peer.roomId,
+            } satisfies RoomRejoinPayload,
+          });
+        };
+
+        const retryTimer = setTimeout(() => {
+          if (this.rejoinAckResolver) {
+            sendRejoinPing();
+          }
+        }, 1800);
+
         const timer = setTimeout(() => {
+          clearTimeout(retryTimer);
           if (this.rejoinAckResolver) {
             this.rejoinAckResolver = null;
             resolve(false);
@@ -500,19 +568,14 @@ export class MatchmakingEngine {
         }, REJOIN_WAIT_TIMEOUT_MS);
 
         this.rejoinAckResolver = (ok: boolean) => {
+          clearTimeout(retryTimer);
           clearTimeout(timer);
           this.rejoinAckResolver = null;
           resolve(ok);
         };
 
-        void this.roomChannel?.send({
-          type: 'broadcast',
-          event: 'ROOM_REJOIN',
-          payload: {
-            from: this.sessionId,
-            roomId: peer.roomId,
-          } satisfies RoomRejoinPayload,
-        });
+        sendRejoinPing();
+        void this.trackPresence(true);
       });
 
       if (!confirmed && !this.destroyed) {
@@ -553,7 +616,22 @@ export class MatchmakingEngine {
   private handleLobbySync(): void {
     if (this.destroyed) return;
     const snapshot = this.getLobbySnapshot();
-    this.callbacks.onOnlineCountChange(Math.max(1, snapshot.length));
+    const count = Math.max(1, snapshot.length);
+    this.latestObservedOnlineCount = count;
+
+    // Emit immediately on first sync, then throttle burst updates (800ms) so 100+ simultaneous joins never cause UI churn
+    if (this.lastEmittedOnlineCount === -1) {
+      this.lastEmittedOnlineCount = count;
+      this.callbacks.onOnlineCountChange(count);
+    } else if (count !== this.lastEmittedOnlineCount && !this.onlineCountThrottleTimer) {
+      this.onlineCountThrottleTimer = setTimeout(() => {
+        this.onlineCountThrottleTimer = null;
+        if (!this.destroyed && this.latestObservedOnlineCount !== this.lastEmittedOnlineCount) {
+          this.lastEmittedOnlineCount = this.latestObservedOnlineCount;
+          this.callbacks.onOnlineCountChange(this.lastEmittedOnlineCount);
+        }
+      }, 800);
+    }
 
     if (this.status === 'searching' && !this.lockedPeerId && !this.inRoom) {
       this.scheduleMatchEvaluation();
@@ -581,6 +659,8 @@ export class MatchmakingEngine {
       relaxSkips,
       relaxMood,
       backoffPeerIds: this.activeBackoffSet(),
+      blockedDeviceHashes: this.blockedDeviceHashes,
+      blockedSessionIds: this.blockedSessionIds,
     });
 
     if (!result) return;
@@ -636,6 +716,16 @@ export class MatchmakingEngine {
       this.status !== 'searching' ||
       (this.lockedPeerId && this.lockedPeerId !== payload.from)
     ) {
+      void this.lobbyChannel?.send({
+        type: 'broadcast',
+        event: 'MATCH_BUSY',
+        payload: { from: this.sessionId, to: payload.from } satisfies MatchBusyPayload,
+      });
+      return;
+    }
+
+    // Reject permanently blocked peers even if they initiate
+    if (this.isPeerBlocked(payload.deviceHash, payload.from)) {
       void this.lobbyChannel?.send({
         type: 'broadcast',
         event: 'MATCH_BUSY',
@@ -1080,6 +1170,7 @@ export class MatchmakingEngine {
     this.clearSearchTimers();
     this.resolvePendingRejoin(false);
     if (this.syncDebounceTimer) clearTimeout(this.syncDebounceTimer);
+    if (this.onlineCountThrottleTimer) clearTimeout(this.onlineCountThrottleTimer);
     this.clearHandshakeTimer();
     await this.teardownRoom(notifyPeer && this.inRoom, 'exit');
 

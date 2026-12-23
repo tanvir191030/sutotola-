@@ -132,17 +132,17 @@ BEGIN
             device_hash, ban_type, ban_reason, strike_count, ban_count, banned_until
         )
         VALUES (
-            p_device_hash, 'permanent', 'severe_harassment', 3, 1, NULL
+            p_device_hash, 'temp_24h', 'severe_harassment', 4, 1, NOW() + INTERVAL '24 hours'
         )
         ON CONFLICT (device_hash) DO UPDATE
-        SET ban_type     = 'permanent',
+        SET ban_type     = 'temp_24h',
             ban_reason   = 'severe_harassment',
-            strike_count = GREATEST(public.banned_devices.strike_count + 1, 3),
+            strike_count = GREATEST(public.banned_devices.strike_count + 1, 4),
             ban_count    = public.banned_devices.ban_count + 1,
-            banned_until = NULL
+            banned_until = NOW() + INTERVAL '24 hours'
         RETURNING * INTO v_row;
     ELSE
-        -- Mild profanity: Strikes 1 & 2 warn; Strike 3 triggers 24h ban (or permanent for repeat offenders)
+        -- Mild profanity: Strikes 1..3 warn; Strike 4 triggers 12h ban (24h for repeat offenders)
         INSERT INTO public.banned_devices (
             device_hash, ban_type, strike_count
         )
@@ -157,7 +157,6 @@ BEGIN
                 ELSE public.banned_devices.strike_count + 1
             END,
             ban_type = CASE
-                WHEN public.banned_devices.ban_type = 'permanent' THEN 'permanent'
                 WHEN (
                     CASE
                         WHEN public.banned_devices.ban_type = 'temp_24h'
@@ -165,27 +164,38 @@ BEGIN
                         THEN 1
                         ELSE public.banned_devices.strike_count + 1
                     END
-                ) >= 3 THEN
-                    CASE WHEN public.banned_devices.ban_count >= 1 THEN 'permanent' ELSE 'temp_24h' END
+                ) >= 4 THEN 'temp_24h'
                 ELSE 'none'
             END,
             ban_reason = CASE
-                WHEN public.banned_devices.ban_type = 'permanent' THEN public.banned_devices.ban_reason
-                WHEN (public.banned_devices.strike_count + 1) >= 3 THEN 'mild_profanity_3_strikes'
+                WHEN (
+                    CASE
+                        WHEN public.banned_devices.ban_type = 'temp_24h'
+                             AND public.banned_devices.banned_until <= NOW()
+                        THEN 1
+                        ELSE public.banned_devices.strike_count + 1
+                    END
+                ) >= 4 THEN 'mild_profanity_3_strikes'
                 ELSE NULL
             END,
             banned_until = CASE
-                WHEN public.banned_devices.ban_type = 'permanent' THEN NULL
-                WHEN (public.banned_devices.strike_count + 1) >= 3 THEN
+                WHEN (
                     CASE
-                        WHEN public.banned_devices.ban_count >= 1 THEN NULL
-                        ELSE NOW() + INTERVAL '24 hours'
+                        WHEN public.banned_devices.ban_type = 'temp_24h'
+                             AND public.banned_devices.banned_until <= NOW()
+                        THEN 1
+                        ELSE public.banned_devices.strike_count + 1
+                    END
+                ) >= 4 THEN
+                    CASE
+                        WHEN public.banned_devices.ban_count >= 1 THEN NOW() + INTERVAL '24 hours'
+                        ELSE NOW() + INTERVAL '12 hours'
                     END
                 ELSE NULL
             END,
             ban_count = CASE
                 WHEN public.banned_devices.ban_type = 'none'
-                     AND (public.banned_devices.strike_count + 1) >= 3
+                     AND (public.banned_devices.strike_count + 1) >= 4
                 THEN public.banned_devices.ban_count + 1
                 ELSE public.banned_devices.ban_count
             END
@@ -248,12 +258,12 @@ BEGIN
     v_reporters := v_row.reporter_hashes;
     v_count     := COALESCE(cardinality(v_reporters), 0);
 
-    -- Escalate to ban once 3 unique devices report within 24h
+    -- Escalate to temporary 12h/24h ban once 3 unique devices report within 24h
     IF v_count >= 3 AND v_row.ban_type = 'none' THEN
         UPDATE public.banned_devices AS bd
-        SET ban_type     = CASE WHEN bd.ban_count >= 2 THEN 'permanent' ELSE 'temp_24h' END,
+        SET ban_type     = 'temp_24h',
             ban_reason   = 'community_reports_3x',
-            banned_until = CASE WHEN bd.ban_count >= 2 THEN NULL ELSE NOW() + INTERVAL '24 hours' END,
+            banned_until = CASE WHEN bd.ban_count >= 1 THEN NOW() + INTERVAL '24 hours' ELSE NOW() + INTERVAL '12 hours' END,
             ban_count    = bd.ban_count + 1
         WHERE bd.device_hash = p_target_hash
         RETURNING * INTO v_row;

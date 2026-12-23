@@ -74,10 +74,13 @@ export async function POST(req: Request) {
           }
         : {
             isBanned: severity === 'severe',
-            banType: severity === 'severe' ? 'permanent' : 'none',
+            banType: severity === 'severe' ? 'temp_24h' : 'none',
             banReason: severity === 'severe' ? 'severe_harassment' : null,
-            bannedUntil: null,
-            strikeCount: severity === 'severe' ? 3 : 1,
+            bannedUntil:
+              severity === 'severe'
+                ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+                : null,
+            strikeCount: severity === 'severe' ? 4 : 1,
           };
     } else {
       status = localRecordStrike(deviceHash, severity);

@@ -126,6 +126,7 @@ const localBanStore: Map<string, LocalBanRecord> =
   globalForLocalBans.__butexLocalBanStore ?? new Map<string, LocalBanRecord>();
 globalForLocalBans.__butexLocalBanStore = localBanStore;
 
+const TWELVE_HOURS_MS = 12 * 60 * 60 * 1000;
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
 
 export function localCheckBan(deviceHash: string): DeviceBanStatus {
@@ -166,11 +167,11 @@ export function localRecordStrike(
   };
 
   if (severity === 'severe') {
-    existing.banType = 'permanent';
+    existing.banType = 'temp_24h';
     existing.banReason = 'severe_harassment';
-    existing.strikeCount = Math.max(existing.strikeCount + 1, 3);
+    existing.strikeCount = Math.max(existing.strikeCount + 1, 4);
     existing.banCount += 1;
-    existing.bannedUntil = null;
+    existing.bannedUntil = Date.now() + TWENTY_FOUR_HOURS_MS;
   } else {
     if (existing.banType === 'temp_24h' && existing.bannedUntil && existing.bannedUntil <= Date.now()) {
       existing.banType = 'none';
@@ -178,14 +179,10 @@ export function localRecordStrike(
       existing.bannedUntil = null;
     }
     existing.strikeCount += 1;
-    if (existing.banType !== 'permanent' && existing.strikeCount >= 3) {
-      if (existing.banCount >= 1) {
-        existing.banType = 'permanent';
-        existing.bannedUntil = null;
-      } else {
-        existing.banType = 'temp_24h';
-        existing.bannedUntil = Date.now() + TWENTY_FOUR_HOURS_MS;
-      }
+    if (existing.strikeCount >= 4) {
+      existing.banType = 'temp_24h';
+      existing.bannedUntil =
+        Date.now() + (existing.banCount >= 1 ? TWENTY_FOUR_HOURS_MS : TWELVE_HOURS_MS);
       existing.banReason = 'mild_profanity_3_strikes';
       existing.banCount += 1;
     }
@@ -217,13 +214,9 @@ export function localRecordReport(
   existing.lastReportAt = now;
 
   if (existing.reporterHashes.size >= 3 && existing.banType === 'none') {
-    if (existing.banCount >= 2) {
-      existing.banType = 'permanent';
-      existing.bannedUntil = null;
-    } else {
-      existing.banType = 'temp_24h';
-      existing.bannedUntil = now + TWENTY_FOUR_HOURS_MS;
-    }
+    existing.banType = 'temp_24h';
+    existing.bannedUntil =
+      now + (existing.banCount >= 1 ? TWENTY_FOUR_HOURS_MS : TWELVE_HOURS_MS);
     existing.banReason = 'community_reports_3x';
     existing.banCount += 1;
   }

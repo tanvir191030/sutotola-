@@ -105,7 +105,9 @@ function RainStreaksCanvas({ isNight }: { isNight: boolean }) {
  * Editorial Chat Paper Background (positioned inside the chat pane, just like Badamtola):
  * Bottom-masked flat-vector illustrations at calm 0.28–0.36 opacity so bubbles remain effortlessly legible.
  */
-export function ChatBackgroundCanvas({ backgroundId }: ChatBackgroundCanvasProps) {
+export const ChatBackgroundCanvas = React.memo(function ChatBackgroundCanvas({
+  backgroundId,
+}: ChatBackgroundCanvasProps) {
   const { light } = useTheme();
   const isNight = light === 'night';
   const preset = getChatBackgroundPreset(backgroundId);
@@ -350,4 +352,4 @@ export function ChatBackgroundCanvas({ backgroundId }: ChatBackgroundCanvasProps
       </svg>
     </div>
   );
-}
+});

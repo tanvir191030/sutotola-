@@ -359,6 +359,7 @@ export function LandingShell() {
         onDismissToast={chat.dismissToast}
         onNextStranger={() => void chat.nextStranger()}
         onEndChat={() => void chat.endChat()}
+        onBlockPeer={() => void chat.blockPeer()}
         onReportPeer={(reason) => void chat.reportPeer(reason)}
         onPreviewToggleTyping={chat.previewToggleTyping}
         onPreviewToggleDisconnect={chat.previewToggleDisconnected}
@@ -409,9 +410,8 @@ export function LandingShell() {
         >
           <button
             type="button"
-            disabled={chat.checkingBan}
             onClick={handlePrimaryButexClick}
-            className="flex h-12 cursor-pointer items-center justify-center gap-1.5 rounded-[12px] bg-[var(--accent)] px-4 text-sm font-semibold text-white transition hover:bg-[var(--accent-press)] active:scale-[0.98] disabled:opacity-60 sm:text-[15px]"
+            className="flex h-12 cursor-pointer items-center justify-center gap-1.5 rounded-[12px] bg-[var(--accent)] px-4 text-sm font-semibold text-white transition hover:bg-[var(--accent-press)] active:scale-[0.98] sm:text-[15px]"
             style={{ boxShadow: 'var(--lift)' }}
           >
             <GraduationCap className="h-4.5 w-4.5 shrink-0" />
@@ -420,9 +420,8 @@ export function LandingShell() {
 
           <button
             type="button"
-            disabled={chat.checkingBan}
             onClick={handlePrimaryGuestClick}
-            className="editorial-pill flex h-12 cursor-pointer items-center justify-center gap-1.5 rounded-[12px] px-4 text-sm font-semibold text-[var(--text)] transition hover:brightness-95 active:scale-[0.98] disabled:opacity-60 sm:text-[15px]"
+            className="editorial-pill flex h-12 cursor-pointer items-center justify-center gap-1.5 rounded-[12px] px-4 text-sm font-semibold text-[var(--text)] transition hover:brightness-95 active:scale-[0.98] sm:text-[15px]"
           >
             <UserRound className="h-4.5 w-4.5 shrink-0" />
             <span>{BN_COPY.landing.choiceGuest}</span>

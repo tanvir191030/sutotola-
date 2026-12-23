@@ -77,6 +77,7 @@ interface ChatScreenProps {
   onDismissToast: () => void;
   onNextStranger: () => void;
   onEndChat: () => void;
+  onBlockPeer: () => void;
   onReportPeer: (reasonId: string) => void;
   onPreviewToggleTyping?: () => void;
   onPreviewToggleDisconnect?: () => void;
@@ -147,6 +148,7 @@ export function ChatScreen({
   onDismissToast,
   onNextStranger,
   onEndChat,
+  onBlockPeer,
   onReportPeer,
   onPreviewToggleTyping,
   onPreviewToggleDisconnect,
@@ -183,6 +185,16 @@ export function ChatScreen({
   useEffect(() => {
     setBackgroundId(readSavedChatBackground());
   }, []);
+
+  // Reset per-conversation UI states whenever matched with a new stranger
+  useEffect(() => {
+    setReplyingTo(null);
+    setActiveActionMsgId(null);
+    setHasUnreadGame(false);
+    setGamesOpen(false);
+    setLeaveArmed(false);
+    setInputText('');
+  }, [peerSeed]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -277,8 +289,7 @@ export function ChatScreen({
 
   function handleBlockPeer() {
     setMobileSheetOpen(false);
-    onShowToast('ব্যবহারকারীকে ব্লক করে নতুন সঙ্গীর খোঁজ করা হচ্ছে।', 'success');
-    onNextStranger();
+    onBlockPeer();
   }
 
   function handleStartReply(msg: EphemeralChatMessage) {
@@ -775,11 +786,11 @@ export function ChatScreen({
                             <p className="text-[10.5px] font-semibold opacity-85">
                               {msg.replyTo.sender === 'self' ? 'তুমি' : peerPersona}
                             </p>
-                            <p className="line-clamp-2 break-words">{msg.replyTo.text}</p>
+                            <p className="line-clamp-2 [overflow-wrap:anywhere]">{msg.replyTo.text}</p>
                           </div>
                         )}
 
-                        <p className="break-words whitespace-pre-wrap">{msg.text}</p>
+                        <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{msg.text}</p>
                         <span
                           className={`mt-1 flex items-center justify-end gap-1 text-[10px] tabular-nums ${
                             isSelf ? 'text-white/80' : 'text-[var(--muted)]'
@@ -1072,8 +1083,9 @@ export function ChatScreen({
         </div>
       )}
 
-      {/* Live Mini Games Drawer (Always mounted so peer events stay synced!) */}
+      {/* Live Mini Games Drawer (Keyed by peerSeed so switching strangers always resets games!) */}
       <MiniGameDrawer
+        key={peerSeed}
         open={gamesOpen}
         peerName={peerPersona}
         peerDisconnected={peerDisconnected}

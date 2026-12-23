@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import FingerprintJS from '@fingerprintjs/fingerprintjs';
 import {
   MatchmakingEngine,
   generateEphemeralId,
@@ -80,9 +79,38 @@ interface StoredActiveChat {
 }
 
 const FALLBACK_VISITOR_STORAGE = 'butex_ephemeral_fp_v1';
+const TAB_FP_CACHE_KEY = 'sutotola_fp_cache_v1';
 const TAB_SESSION_ID_KEY = 'sutotola_tab_sid_v1';
 const ACTIVE_CHAT_SNAPSHOT_KEY = 'sutotola_active_chat_v1';
+const BLOCKED_PEERS_STORAGE_KEY = 'sutotola_blocked_peers_v1';
 const RESTORE_MAX_AGE_MS = 24000;
+
+function readBlockedPeerHashes(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(BLOCKED_PEERS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === 'string' && x.length >= 16).slice(-200)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistBlockedPeerHash(hash?: string): void {
+  if (typeof window === 'undefined' || !hash || hash.length < 16) return;
+  try {
+    const current = readBlockedPeerHashes();
+    if (!current.includes(hash)) {
+      const next = [...current, hash].slice(-200);
+      window.localStorage.setItem(BLOCKED_PEERS_STORAGE_KEY, JSON.stringify(next));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 const MOCK_OPENERS: readonly string[] = [
   'সালাম! কেমন আছো? ক্যাম্পাসে আছো নাকি বাসায়?',
@@ -153,10 +181,25 @@ function clearActiveChatSnapshot(): void {
 }
 
 async function resolveVisitorId(): Promise<string> {
+  // Fast path: reuse tab-cached visitorId on reloads (0ms, zero heavy fingerprinting)
   try {
-    const fp = await FingerprintJS.load();
+    const cached = window.sessionStorage.getItem(TAB_FP_CACHE_KEY);
+    if (cached && cached.length >= 8) return cached;
+  } catch {
+    // Ignore storage error
+  }
+
+  try {
+    // Code-split FingerprintJS out of the critical first-paint JS bundle
+    const fpModule = await import('@fingerprintjs/fingerprintjs');
+    const fp = await fpModule.default.load();
     const res = await fp.get();
     if (res.visitorId && res.visitorId.length >= 8) {
+      try {
+        window.sessionStorage.setItem(TAB_FP_CACHE_KEY, res.visitorId);
+      } catch {
+        // Ignore
+      }
       return res.visitorId;
     }
   } catch {
@@ -201,6 +244,7 @@ export function useAnonymousChat() {
 
   const visitorIdRef = useRef<string>('');
   const deviceHashRef = useRef<string>('');
+  const banCheckPromiseRef = useRef<Promise<boolean> | null>(null);
   const engineRef = useRef<MatchmakingEngine | null>(null);
   const tabSessionIdRef = useRef<string>('');
 
@@ -354,12 +398,12 @@ export function useAnonymousChat() {
     tabSessionIdRef.current = sid;
     setTabSessionId(sid);
 
-    async function boot() {
-      const vid = await resolveVisitorId();
-      if (cancelled) return;
-      visitorIdRef.current = vid;
-
+    async function runBanCheck(): Promise<boolean> {
       try {
+        const vid = await resolveVisitorId();
+        if (cancelled) return false;
+        visitorIdRef.current = vid;
+
         const res = await fetch('/api/ban/check', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -367,28 +411,39 @@ export function useAnonymousChat() {
         });
         if (res.ok) {
           const data = (await res.json()) as BanState & { deviceHash?: string };
-          if (cancelled) return;
-          if (data.deviceHash) deviceHashRef.current = data.deviceHash;
+          if (cancelled) return Boolean(data.isBanned);
+          if (data.deviceHash) {
+            deviceHashRef.current = data.deviceHash;
+            engineRef.current?.setDeviceHash(data.deviceHash);
+          }
+          const banned = Boolean(data.isBanned);
           setBanState({
-            isBanned: Boolean(data.isBanned),
+            isBanned: banned,
             banType: data.banType ?? 'none',
             banReason: data.banReason ?? null,
             bannedUntil: data.bannedUntil ?? null,
             strikeCount: Number(data.strikeCount ?? 0),
           });
-          if (data.isBanned) {
+          if (banned) {
             clearActiveChatSnapshot();
-            setCheckingBan(false);
-            return;
+            void engineRef.current?.destroy(false);
+            engineRef.current = null;
           }
+          return banned;
         }
       } catch {
         // Keep functional if ban check temporarily unreachable
+      } finally {
+        if (!cancelled) setCheckingBan(false);
       }
+      return false;
+    }
 
-      setCheckingBan(false);
+    async function boot() {
+      // Launch server ban check in parallel WITHOUT blocking WebSocket warm-up or UI interaction
+      const banPromise = runBanCheck();
+      banCheckPromiseRef.current = banPromise;
 
-      // Initialize Supabase Realtime Matchmaking Engine when env vars are present
       const supabase = getSupabaseRealtimeClient();
       if (!supabase || cancelled) return;
 
@@ -418,7 +473,6 @@ export function useAnonymousChat() {
           },
           onMessage: (packet) => {
             if (cancelled) return;
-            // Zero-trust receiver-side security filter (blocks tampered DevTools clients)
             const check = inspectMessage(packet.text, {
               lastSentAt: lastPeerMsgAtRef.current,
               minIntervalMs: 850,
@@ -532,12 +586,18 @@ export function useAnonymousChat() {
       );
 
       engineRef.current = engine;
+      engine.setBlockedPeers(readBlockedPeerHashes());
+
+      // Connect WebSocket immediately in parallel with ban check!
       await engine.connectLobby(deviceHashRef.current);
       if (cancelled) return;
 
       // Attempt refresh-safe session restore if tab reloaded mid-chat (< 24s ago)
       const stored = readActiveChatSnapshot();
       if (stored && !cancelled) {
+        const isBanned = await banPromise;
+        if (isBanned || cancelled || !engineRef.current) return;
+
         activeBadgeRef.current = stored.myBadge;
         activeFilterRef.current = stored.myFilter;
         activeMoodRef.current = stored.myMood;
@@ -548,7 +608,7 @@ export function useAnonymousChat() {
         setPhase('connected');
         setReconnecting(true);
 
-        const rejoined = await engine.rejoinRoom(
+        const rejoined = await engineRef.current.rejoinRoom(
           stored.peer,
           stored.myBadge,
           stored.myFilter,
@@ -663,6 +723,18 @@ export function useAnonymousChat() {
       recentSelfTextsRef.current = [];
       recentPeerTextsRef.current = [];
       setPhase('searching');
+
+      // Ensure background ban check resolved (capped at 2s max so slow network never stalls UI)
+      if (banCheckPromiseRef.current) {
+        const banned = await Promise.race([
+          banCheckPromiseRef.current,
+          new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2000)),
+        ]);
+        if (banned) {
+          setPhase('idle');
+          return;
+        }
+      }
 
       // Live Supabase Realtime Presence Matchmaking
       if (engineRef.current) {
@@ -821,11 +893,11 @@ export function useAnonymousChat() {
             return false;
           }
 
-          const count = strikeResult?.strikeCount ?? Math.min(banState.strikeCount + 1, 2);
+          const count = strikeResult?.strikeCount ?? Math.min(banState.strikeCount + 1, 3);
           const warningMsg =
-            count >= 2
-              ? 'চূড়ান্ত সতর্কবার্তা (২/২): পরবর্তীবার অশালীন শব্দ ব্যবহার করলে আপনার ডিভাইস ২৪ ঘণ্টার জন্য ব্যান হবে।'
-              : 'সতর্কবার্তা (১/২): অনুগ্রহ করে শালীন ভাষা ব্যবহার করুন। ৩য় বার নিয়ম ভাঙলে ডিভাইস ব্যান হবে।';
+            count >= 3
+              ? 'চূড়ান্ত সতর্কবার্তা (৩/৩): পরবর্তীবার অশালীন শব্দ ব্যবহার করলে আপনার ডিভাইস ১২–২৪ ঘণ্টার জন্য ব্লক হবে।'
+              : `সতর্কবার্তা (${toBengaliDigits(count)}/৩): অনুগ্রহ করে শালীন ভাষা ব্যবহার করুন। ৪র্থ বার নিয়ম ভাঙলে ডিভাইস ১২–২৪ ঘণ্টার জন্য ব্লক হবে।`;
           showToast(warningMsg, 'warning');
           return false;
         }
@@ -1023,10 +1095,38 @@ export function useAnonymousChat() {
     [phase]
   );
 
+  const blockPeer = useCallback(async () => {
+    const targetHash = peer?.deviceHash;
+    const targetSid = peer?.sessionId;
+    persistBlockedPeerHash(targetHash);
+    engineRef.current?.addBlockedPeer(targetHash, targetSid);
+
+    clearMockTimers();
+    clearActiveChatSnapshot();
+    resetRoomRefs();
+    setReconnecting(false);
+    setPeerTyping(false);
+    if (engineRef.current) {
+      await engineRef.current.leaveRoom('skip');
+    }
+    showToast('ব্যবহারকারীকে ব্লক করা হয়েছে। নতুন সঙ্গীর খোঁজ করা হচ্ছে...', 'success');
+    await startSearch(
+      activeBadgeRef.current,
+      activeFilterRef.current,
+      activeMoodRef.current,
+      activeTicketRef.current
+    );
+  }, [clearMockTimers, peer?.deviceHash, peer?.sessionId, resetRoomRefs, showToast, startSearch]);
+
   const reportPeer = useCallback(
     async (reason: string) => {
       const targetHash = peer?.deviceHash;
+      const targetSid = peer?.sessionId;
       const vid = visitorIdRef.current;
+
+      // Also permanently block the reported peer locally so they never re-match
+      persistBlockedPeerHash(targetHash);
+      engineRef.current?.addBlockedPeer(targetHash, targetSid);
 
       if (vid && targetHash && /^[0-9a-f]{64}$/.test(targetHash)) {
         try {
@@ -1105,6 +1205,7 @@ export function useAnonymousChat() {
     notifyTyping,
     nextStranger,
     endChat,
+    blockPeer,
     reportPeer,
     previewToggleTyping,
     previewToggleDisconnected,

@@ -120,11 +120,17 @@ function foldDigitsToAscii(raw: string): string {
 }
 
 /**
- * Extracts a canonical digit stream from digits, numeric-context lookalikes (O17 -> 017),
+ * Extracts contiguous / near-adjacent digit clusters from digits, numeric-context lookalikes (O17 -> 017),
  * and English/Bangla/Banglish spelled-out number words (including double/triple multipliers).
+ *
+ * Resets a cluster whenever 2+ unrelated non-numeric words appear in between, so normal long
+ * paragraphs mentioning a batch year + class times ("২০২২ ব্যাচ, ৮টায় ক্লাস, ১০টায় ল্যাব")
+ * are NEVER falsely flagged as phone numbers.
  */
 export function extractPhoneDigitSignals(raw: string): {
   digitStream: string;
+  clusters: string[];
+  maxClusterWordCount: number;
   wordNumberCount: number;
 } {
   const folded = foldDigitsToAscii(raw).toLowerCase();
@@ -144,8 +150,23 @@ export function extractPhoneDigitSignals(raw: string): {
     .split(/[\s\-._/+(),:;!?|]+/)
     .filter(Boolean);
 
-  let stream = '';
-  let wordNumberCount = 0;
+  const clusters: string[] = [];
+  let currentCluster = '';
+  let currentWordNums = 0;
+  let maxClusterWordCount = 0;
+  let totalWordNumbers = 0;
+  let nonDigitGap = 0;
+
+  const flushCluster = () => {
+    if (currentCluster.length > 0) {
+      clusters.push(currentCluster);
+      if (currentWordNums > maxClusterWordCount) {
+        maxClusterWordCount = currentWordNums;
+      }
+      currentCluster = '';
+      currentWordNums = 0;
+    }
+  };
 
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
@@ -156,60 +177,88 @@ export function extractPhoneDigitSignals(raw: string): {
       const next = tokens[i + 1];
       const nextDigit = WORD_TO_DIGIT[next] ?? (/^[0-9]$/.test(next) ? next : null);
       if (nextDigit) {
-        stream += nextDigit.repeat(mult);
-        wordNumberCount += mult;
+        currentCluster += nextDigit.repeat(mult);
+        currentWordNums += mult;
+        totalWordNumbers += mult;
+        nonDigitGap = 0;
         i += 1;
         continue;
       }
     }
 
     if (WORD_TO_DIGIT[tok]) {
-      stream += WORD_TO_DIGIT[tok];
-      wordNumberCount += 1;
+      currentCluster += WORD_TO_DIGIT[tok];
+      currentWordNums += 1;
+      totalWordNumbers += 1;
+      nonDigitGap = 0;
       continue;
     }
 
     // Pure digit run or digit-heavy token (e.g. "+8801712", "017-123")
     const digitsInTok = tok.replace(/[^0-9]/g, '');
     if (digitsInTok.length > 0 && digitsInTok.length >= tok.length - 1) {
-      stream += digitsInTok;
+      currentCluster += digitsInTok;
+      nonDigitGap = 0;
+      continue;
+    }
+
+    // Allow at most 1 short connector word inside an obfuscated phone number (e.g. "017 ar 12345678")
+    nonDigitGap += 1;
+    if (nonDigitGap >= 2 || tok.length > 4) {
+      flushCluster();
     }
   }
+  flushCluster();
 
-  return { digitStream: stream, wordNumberCount };
+  const longestCluster = clusters.reduce((a, b) => (b.length > a.length ? b : a), '');
+  return {
+    digitStream: longestCluster,
+    clusters,
+    maxClusterWordCount,
+    wordNumberCount: totalWordNumbers,
+  };
 }
 
 export function detectPhoneNumber(raw: string, recentMessages: string[] = []): boolean {
-  const { digitStream, wordNumberCount } = extractPhoneDigitSignals(raw);
+  const { clusters, maxClusterWordCount } = extractPhoneDigitSignals(raw);
 
-  // 1. Bangladeshi mobile prefix (013–019, optional +88) with >= 7 digits total
-  if (/(?:88)?01[3-9]\d{4,}/.test(digitStream)) {
-    return true;
-  }
-
-  // 2. Any 7+ contiguous/separated digits in a single message
-  if (/\d{7,}/.test(digitStream)) {
-    return true;
-  }
-
-  // 3. Spelled-out number sequence: BD prefix ("zero one seven" / "শূন্য এক সাত") or >= 5 number words
-  if (wordNumberCount >= 3 && /(?:88)?01[3-9]/.test(digitStream)) {
-    return true;
-  }
-  if (wordNumberCount >= 5) {
-    return true;
-  }
-
-  // 4. Rolling 3-message split guard (blocks splitting "01712" then "345678" across messages)
-  if (recentMessages.length > 0 && digitStream.length >= 3) {
-    const combinedStream =
-      recentMessages
-        .slice(-2)
-        .map((m) => extractPhoneDigitSignals(m).digitStream)
-        .join('') + digitStream;
-
-    if (/(?:88)?01[3-9]\d{8}/.test(combinedStream) || combinedStream.length >= 10) {
+  for (const cluster of clusters) {
+    // 1. Bangladeshi mobile prefix (013–019, optional +88) with >= 7 digits total
+    if (/(?:88)?01[3-9]\d{4,}/.test(cluster)) {
       return true;
+    }
+
+    // 2. Any 8+ contiguous/near-adjacent digits in a single cluster (catches phone numbers while sparing short IDs/dates)
+    if (/\d{8,}/.test(cluster)) {
+      return true;
+    }
+
+    // 3. Spelled-out BD prefix ("zero one seven" / "শূন্য এক সাত")
+    if (maxClusterWordCount >= 3 && /(?:88)?01[3-9]/.test(cluster)) {
+      return true;
+    }
+  }
+
+  // 4. Five or more adjacent spelled-out number words in one cluster
+  if (maxClusterWordCount >= 5) {
+    return true;
+  }
+
+  // 5. Rolling 3-message split guard (blocks splitting "01712" then "345678" across short consecutive messages)
+  const trimmedLen = raw.trim().length;
+  const currentMax = clusters.reduce((a, b) => (b.length > a.length ? b : a), '');
+  if (recentMessages.length > 0 && currentMax.length >= 3 && trimmedLen <= 40) {
+    const recentShortStreams = recentMessages
+      .slice(-2)
+      .filter((m) => m.trim().length <= 40)
+      .map((m) => extractPhoneDigitSignals(m).digitStream)
+      .filter((s) => s.length >= 3);
+
+    if (recentShortStreams.length > 0) {
+      const combinedStream = recentShortStreams.join('') + currentMax;
+      if (/(?:88)?01[3-9]\d{8}/.test(combinedStream) || combinedStream.length >= 10) {
+        return true;
+      }
     }
   }
 
@@ -233,7 +282,8 @@ const SOCIAL_RAW_PATTERNS: readonly RegExp[] = [
 
   // Platform names (English + Banglish + Bangla)
   /\b(facebook|fbook|fb|messenger|instagram|insta|ig|snapchat|snap|whatsapp|wapp|wp|telegram|tg|discord|tiktok|imo|linkedin|viber|wechat)\b/i,
-  /(ফেসবুক|ফেইসবুক|এফবি|মেসেঞ্জার|ইনস্টাগ্রাম|ইনস্টা|ইন্সটা|স্ন্যাপচ্যাট|স্ন্যাপ|হোয়াটসঅ্যাপ|হোয়াটসঅ্যাপ|টেলিগ্রাম|টেলি|ডিসকর্ড|টিকটক|ইমো)/,
+  /(ফেসবুক|ফেইসবুক|এফবি|মেসেঞ্জার|ইনস্টাগ্রাম|ইনস্টা|ইন্সটা|স্ন্যাপচ্যাট|স্ন্যাপ|হোয়াটসঅ্যাপ|হোয়াটসঅ্যাপ|টেলিগ্রাম|ডিসকর্ড|টিকটক)/,
+  /(?:^|[\s.,!?()'"-])ইমো(?=$|[\s.,!?()'"-])/,
 
   // Contextual off-platform contact-sharing phrases
   /\b(add|dm|pm|inbox|knock|ping|text|find|search)\s+me\b/i,
@@ -347,7 +397,13 @@ const SAFE_WORD_ALLOWLIST = new Set<string>([
   'apparel',
   'textile',
   'hello',
+  'good',
+  'gud',
   'assalamualaikum',
+  'assalamu',
+  'asalamu',
+  'alaikum',
+  'waalaikum',
   'salam',
   'ভালো',
   'ভাল',
@@ -389,7 +445,6 @@ const TIER1_MILD_TOKENS = new Set<string>([
   'bara',
   'bhoda',
   'boda',
-  'gud',
   'chut',
   'chutiya',
   'cutiya',
@@ -400,8 +455,6 @@ const TIER1_MILD_TOKENS = new Set<string>([
   'madarchod',
   'madarcod',
   'maderchod',
-  'mc',
-  'bc',
   'bsdk',
   // Bangla script mild profanity (phonetically folded: শ/ষ->স, ড়->র, ী->ই, ূ->উ, repeats collapsed)
   'বাল',
@@ -462,7 +515,7 @@ const TIER2_SEVERE_PATTERNS: readonly RegExp[] = [
   /(নুড|ন্যুড|সেক্স\s*চ্যাট|ধর্ষণ\s*করব|খুন\s*করব|মেরে\s*ফেলব|এসিড\s*মারব)/,
   /\b(kill\s*your?self|kys|go\s*die|i\s*will\s*kill\s*you|acid\s*throw|blackmail|doxx?)\b/i,
   /\b(niger|nigger|fagot|faggot|retard)\b/i,
-  /(খানকি\s*মাগি|তোর\s*মা|তোর\s*বোন.*চুদ|রেন্ডি|বেশ্যা|বেস্যা)/,
+  /(খানকি\s*মাগি|তোর\s*(?:মা|বোন)[\s\S]{0,18}(?:চুদ|চোদ|মাগি|খানকি|বেশ্যা|রেন্ডি)|রেন্ডি|বেশ্যা|বেস্যা)/,
   /\b(tor\s*ma|tor\s*bon).*(chud|cud|chod|cod|magi|khanki)\b/i,
 ];
 
@@ -592,7 +645,7 @@ export function inspectMessage(
       reason: 'severe_abuse',
       severity: 'severe',
       warningBn:
-        'গুরুতর অশালীন আচরণ বা হয়রানির কারণে আপনার সংযোগ বিচ্ছিন্ন করে ডিভাইসটি ব্যান করা হয়েছে।',
+        'গুরুতর অশালীন আচরণ বা হয়রানির কারণে আপনার সংযোগ বিচ্ছিন্ন করে ডিভাইসটি ২৪ ঘণ্টার জন্য ব্লক করা হয়েছে।',
     };
   }
 
@@ -602,7 +655,7 @@ export function inspectMessage(
       reason: 'mild_profanity',
       severity: 'mild',
       warningBn:
-        'সতর্কবার্তা: অনুগ্রহ করে শালীন ভাষা ব্যবহার করুন। ৩য় বার নিয়ম ভাঙলে ডিভাইস ব্যান হবে।',
+        'সতর্কবার্তা: অনুগ্রহ করে শালীন ভাষা ব্যবহার করুন। ৪র্থ বার নিয়ম ভাঙলে ডিভাইস ১২–২৪ ঘণ্টার জন্য ব্লক হবে।',
     };
   }
 

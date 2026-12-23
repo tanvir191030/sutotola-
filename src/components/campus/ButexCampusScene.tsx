@@ -411,7 +411,10 @@ function ButexTontuBus({ isNight, mirrored = false }: { isNight: boolean; mirror
  * (Tejgaon, Dhaka), Green Campus Field, and Animated Front Campus Road Traffic
  * (Rickshaws, Student Bicycle & Periodic BUTEX "তন্তু" Bus).
  */
-export function ButexCampusScene({ forcedLight, dimmed = false }: ButexCampusSceneProps) {
+export const ButexCampusScene = React.memo(function ButexCampusScene({
+  forcedLight,
+  dimmed = false,
+}: ButexCampusSceneProps) {
   const { light } = useTheme();
   const mode = forcedLight ?? light;
   const p = PALETTES[mode];
@@ -565,6 +568,17 @@ export function ButexCampusScene({ forcedLight, dimmed = false }: ButexCampusSce
             <stop offset="0%" stopColor="#fef9c3" stopOpacity="0.34" />
             <stop offset="100%" stopColor="#fef9c3" stopOpacity="0" />
           </radialGradient>
+
+          {/* GPU-friendly repeating architectural concrete louver fin pattern (~80% fewer SVG DOM nodes!) */}
+          <pattern
+            id={`butexLouverFins-${mode}`}
+            width="26"
+            height="33"
+            patternUnits="userSpaceOnUse"
+          >
+            <rect x="10" y="0" width="5.5" height="33" fill={p.concreteBright} />
+            <rect x="15.5" y="1" width="2.5" height="31" fill={p.concreteDeep} opacity="0.55" />
+          </pattern>
         </defs>
 
         {/* Distant Horizon Foliage Stretching Seamlessly Across Wide Screens */}
@@ -618,43 +632,21 @@ export function ButexCampusScene({ forcedLight, dimmed = false }: ButexCampusSce
             <g key={floorIdx}>
               {/* === BAY 1: FAR-LEFT DENSE VERTICAL CONCRETE LOUVER GRID (x = 214..484) === */}
               <rect x="214" y={fy} width="270" height="31" fill={p.windowRecess} />
-              {/* Recessed horizontal window transom bar */}
               <rect x="214" y={fy + 16} width="270" height="2" fill={p.concreteShade} opacity="0.42" />
-              {/* Rhythmic Vertical Concrete Brise-Soleil Fins (10 bays across 270px!) */}
-              {Array.from({ length: 10 }).map((_, col) => {
-                const fx = 224 + col * 26;
-                return (
-                  <g key={`b1-${col}`}>
-                    <rect x={fx} y={fy - 1} width="5.5" height="33" fill={p.concreteBright} />
-                    <rect x={fx + 5.5} y={fy} width="2.5" height="31" fill={p.concreteDeep} opacity="0.55" />
-                  </g>
-                );
-              })}
-              {/* Crisp Floor Slab Projection + Drop Shadow */}
+              <rect x="214" y={fy - 1} width="270" height="33" fill={`url(#butexLouverFins-${mode})`} />
               <rect x="212" y={fy + 31} width="274" height="6" fill={p.concreteBright} />
               <rect x="212" y={fy + 37} width="274" height="2.5" fill={p.concreteDeep} opacity="0.4" />
 
               {/* === BAY 2: ICONIC CENTER OPEN HORIZONTAL CORRIDOR BALCONIES (x = 498..636) === */}
-              {/* Deep shadowed open ceiling cavity */}
               <rect x="502" y={fy + 1} width="130" height="17" fill="#1b1e23" opacity={isNight ? 0.72 : 0.62} />
-              {/* Warm sunlit lower parapet/railing wall */}
               <rect x="502" y={fy + 18} width="130" height="13" fill={p.corridorWall} />
-              {/* Crisp horizontal balcony ledge */}
               <rect x="498" y={fy + 31} width="138" height="6.5" fill={p.concreteBright} />
               <rect x="498" y={fy + 37.5} width="138" height="2.5" fill={p.concreteDeep} opacity="0.45" />
 
               {/* === BAY 3: MIDDLE-RIGHT DENSE VERTICAL CONCRETE LOUVER GRID (x = 650..874) === */}
               <rect x="650" y={fy} width="224" height="31" fill={p.windowRecess} />
               <rect x="650" y={fy + 16} width="224" height="2" fill={p.concreteShade} opacity="0.42" />
-              {Array.from({ length: 8 }).map((_, col) => {
-                const fx = 661 + col * 26.5;
-                return (
-                  <g key={`b3-${col}`}>
-                    <rect x={fx} y={fy - 1} width="5.5" height="33" fill={p.concreteBright} />
-                    <rect x={fx + 5.5} y={fy} width="2.5" height="31" fill={p.concreteDeep} opacity="0.55" />
-                  </g>
-                );
-              })}
+              <rect x="651" y={fy - 1} width="220" height="33" fill={`url(#butexLouverFins-${mode})`} />
               <rect x="648" y={fy + 31} width="228" height="6" fill={p.concreteBright} />
               <rect x="648" y={fy + 37} width="228" height="2.5" fill={p.concreteDeep} opacity="0.4" />
             </g>
@@ -768,15 +760,7 @@ export function ButexCampusScene({ forcedLight, dimmed = false }: ButexCampusSce
             <g key={`rw-${floorIdx}`}>
               <rect x="1092" y={fy} width="126" height="30" fill={p.windowRecess} />
               <rect x="1092" y={fy + 15} width="126" height="1.8" fill={p.concreteShade} opacity="0.42" />
-              {Array.from({ length: 5 }).map((_, col) => {
-                const fx = 1102 + col * 24;
-                return (
-                  <g key={`rl-${col}`}>
-                    <rect x={fx} y={fy - 1} width="5.5" height="32" fill={p.concreteBright} />
-                    <rect x={fx + 5.5} y={fy} width="2.2" height="30" fill={p.concreteDeep} opacity="0.52" />
-                  </g>
-                );
-              })}
+              <rect x="1092" y={fy - 1} width="126" height="32" fill={`url(#butexLouverFins-${mode})`} />
               <rect x="1090" y={fy + 30} width="130" height="6" fill={p.concreteBright} />
               <rect x="1090" y={fy + 36} width="130" height="2.2" fill={p.concreteDeep} opacity="0.4" />
             </g>
@@ -1014,4 +998,4 @@ export function ButexCampusScene({ forcedLight, dimmed = false }: ButexCampusSce
       </svg>
     </div>
   );
-}
+});
