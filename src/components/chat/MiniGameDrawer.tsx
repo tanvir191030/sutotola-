@@ -347,16 +347,21 @@ export function MiniGameDrawer({
       role="dialog"
       aria-modal="true"
       aria-label={BN_COPY.chat.gamesTitle}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4"
       style={{ backgroundColor: 'var(--backdrop)' }}
       onClick={onMinimize}
     >
       <div
-        className="editorial-card animate-bubble relative flex max-h-[88dvh] w-full max-w-[24.5rem] flex-col overflow-hidden rounded-[20px]"
+        className="editorial-card animate-bubble relative flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-[24px] sm:max-w-[24.5rem] sm:rounded-[20px]"
         onClick={(e) => e.stopPropagation()}
       >
+        {/* Mobile Bottom-Sheet Grab Indicator */}
+        <div className="flex justify-center bg-[var(--bg)] pt-2.5 pb-1 sm:hidden" aria-hidden="true">
+          <span className="h-1 w-10 rounded-full bg-[var(--muted)]/35" />
+        </div>
+
         {/* Fixed Top Header (Always Accessible on Mobile & Desktop!) */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--line-soft)] bg-[var(--bg)] px-4 py-3.5 sm:px-5">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--line-soft)] bg-[var(--bg)] px-4 py-3 sm:px-5 sm:py-3.5">
           <div className="flex min-w-0 items-center gap-2">
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--accent)]/15 text-[var(--accent)]">
               <Sparkles className="h-4 w-4" />
@@ -371,14 +376,14 @@ export function MiniGameDrawer({
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-2">
             {/* Minimize Button: Back to chat, keep game running! */}
             <button
               type="button"
               onClick={onMinimize}
               title="চ্যাটে ফিরো (খেলা চালু থাকবে)"
               aria-label="মিনিমাইজ করে চ্যাটে ফিরুন"
-              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-[10px] bg-[var(--raised)] px-2.5 text-[11px] font-semibold text-[var(--text)] transition hover:bg-[var(--press)]"
+              className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-[11px] bg-[var(--raised)] px-3 text-xs font-semibold text-[var(--text)] transition hover:bg-[var(--press)] active:scale-[0.96]"
             >
               <Minus className="h-3.5 w-3.5" />
               <span>চ্যাটে ফিরো</span>
@@ -390,22 +395,22 @@ export function MiniGameDrawer({
               onClick={handleEndAndClose}
               title="খেলা শেষ করে বন্ধ করুন"
               aria-label="খেলা শেষ করুন"
-              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-[10px] bg-rose-500/12 text-[var(--danger)] transition hover:bg-rose-500/22"
+              className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-[11px] bg-rose-500/14 text-[var(--danger)] transition hover:bg-rose-500/24 active:scale-[0.95]"
             >
-              <X className="h-4 w-4" />
+              <X className="h-4.5 w-4.5" />
             </button>
           </div>
         </div>
 
-        {/* Scrollable Game Body */}
-        <div className="chat-scroll flex-1 overflow-y-auto p-4 sm:p-5">
+        {/* Scrollable Game Body (Safe-Area Bottom Padding on Phones) */}
+        <div className="chat-scroll flex-1 overflow-y-auto px-4 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-5">
 
-        {/* 3 Mini-Game Tabs */}
+        {/* 3 Mini-Game Tabs (Thumb-Friendly Height on Mobile) */}
         <div className="mb-4 grid grid-cols-3 gap-1 rounded-[12px] bg-[var(--raised)] p-1 text-xs font-semibold">
           <button
             type="button"
             onClick={() => setActiveTab('ttt')}
-            className={`flex h-8 cursor-pointer items-center justify-center gap-1 rounded-[9px] transition ${
+            className={`flex h-9 cursor-pointer items-center justify-center gap-1 rounded-[9px] transition sm:h-8 ${
               activeTab === 'ttt'
                 ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
                 : 'text-[var(--second)] hover:text-[var(--text)]'
@@ -417,7 +422,7 @@ export function MiniGameDrawer({
           <button
             type="button"
             onClick={() => setActiveTab('this_or_that')}
-            className={`flex h-8 cursor-pointer items-center justify-center gap-1 rounded-[9px] transition ${
+            className={`flex h-9 cursor-pointer items-center justify-center gap-1 rounded-[9px] transition sm:h-8 ${
               activeTab === 'this_or_that'
                 ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
                 : 'text-[var(--second)] hover:text-[var(--text)]'
@@ -429,7 +434,7 @@ export function MiniGameDrawer({
           <button
             type="button"
             onClick={() => setActiveTab('truth_dare')}
-            className={`flex h-8 cursor-pointer items-center justify-center gap-1 rounded-[9px] transition ${
+            className={`flex h-9 cursor-pointer items-center justify-center gap-1 rounded-[9px] transition sm:h-8 ${
               activeTab === 'truth_dare'
                 ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
                 : 'text-[var(--second)] hover:text-[var(--text)]'
@@ -714,12 +719,12 @@ export function MiniGameDrawer({
                       ? 'তোমার সত্যের প্রশ্ন লিখো...'
                       : 'তোমার সাহসের চ্যালেঞ্জ লিখো...'
                   }
-                  className="h-9 min-w-0 flex-1 rounded-[10px] border border-[var(--line-soft)] bg-[var(--bg)] px-3 text-xs text-[var(--text)] outline-none placeholder:text-[var(--muted)] focus:border-[var(--accent)] disabled:opacity-50"
+                  className="h-10 min-w-0 flex-1 rounded-[10px] border border-[var(--line-soft)] bg-[var(--bg)] px-3 text-[16px] text-[var(--text)] outline-none placeholder:text-[var(--muted)] focus:border-[var(--accent)] disabled:opacity-50 sm:h-9 sm:text-xs"
                 />
                 <button
                   type="submit"
                   disabled={peerDisconnected || customTdText.trim().length === 0}
-                  className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 rounded-[10px] bg-[var(--accent)] px-3 text-xs font-semibold text-white transition hover:bg-[var(--accent-press)] disabled:cursor-not-allowed disabled:opacity-45"
+                  className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-1 rounded-[10px] bg-[var(--accent)] px-3.5 text-xs font-semibold text-white transition hover:bg-[var(--accent-press)] active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-45 sm:h-9 sm:px-3"
                 >
                   <Send className="h-3.5 w-3.5" />
                   <span>পাঠাও</span>

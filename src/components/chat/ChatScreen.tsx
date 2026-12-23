@@ -744,7 +744,7 @@ export function ChatScreen({
                                   onReactToMessage(msg.id, emoji);
                                   setActiveActionMsgId(null);
                                 }}
-                                className={`flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-sm transition hover:scale-120 ${
+                                className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-base transition hover:scale-120 active:scale-95 sm:h-6 sm:w-6 sm:text-sm ${
                                   selected ? 'bg-[var(--accent)]/20' : ''
                                 }`}
                               >
@@ -752,15 +752,15 @@ export function ChatScreen({
                               </button>
                             );
                           })}
-                          <span className="mx-0.5 h-3.5 w-px bg-[var(--line-soft)]" />
+                          <span className="mx-0.5 h-4 w-px bg-[var(--line-soft)] sm:h-3.5" />
                           <button
                             type="button"
                             onClick={() => handleStartReply(msg)}
                             aria-label={BN_COPY.chat.replyAria}
                             title={BN_COPY.chat.replyAria}
-                            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-[var(--second)] transition hover:bg-[var(--raised)] hover:text-[var(--text)]"
+                            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-[var(--second)] transition hover:bg-[var(--raised)] hover:text-[var(--text)] active:scale-95 sm:h-6 sm:w-6"
                           >
-                            <Reply className="h-3.5 w-3.5" />
+                            <Reply className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                           </button>
                         </div>
                       )}
@@ -949,14 +949,14 @@ export function ChatScreen({
                           : `${activeGameLabel} চলছে — আবার ফিরবে?`}
                       </span>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
+                    <div className="flex shrink-0 items-center gap-2">
                       <button
                         type="button"
                         onClick={() => {
                           setHasUnreadGame(false);
                           setGamesOpen(true);
                         }}
-                        className="cursor-pointer rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[var(--accent-press)]"
+                        className="h-8 cursor-pointer rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-white transition hover:bg-[var(--accent-press)] active:scale-[0.96]"
                       >
                         {hasUnreadGame ? 'খেলো' : 'ফিরো'}
                       </button>
@@ -969,9 +969,9 @@ export function ChatScreen({
                         }}
                         title="খেলা শেষ করুন"
                         aria-label="খেলা শেষ করুন"
-                        className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-lg bg-rose-500/12 text-[var(--danger)] transition hover:bg-rose-500/22"
+                        className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-rose-500/14 text-[var(--danger)] transition hover:bg-rose-500/24 active:scale-[0.95]"
                       >
-                        <X className="h-3.5 w-3.5" />
+                        <X className="h-4 w-4" />
                       </button>
                     </div>
                   </div>
@@ -1050,7 +1050,7 @@ export function ChatScreen({
                           ? BN_COPY.chat.disconnectedNotice
                           : BN_COPY.chat.inputPlaceholder
                       }
-                      className="chat-scroll block max-h-32 min-h-[36px] w-full resize-none overflow-y-hidden bg-transparent py-1.5 pr-2 text-[15px] leading-[1.45] text-[var(--text)] outline-none placeholder:text-[var(--muted)] disabled:cursor-not-allowed disabled:opacity-55"
+                      className="chat-scroll block max-h-32 min-h-[36px] w-full resize-none overflow-y-hidden bg-transparent py-1.5 pr-2 text-[16px] leading-[1.45] text-[var(--text)] outline-none placeholder:text-[var(--muted)] disabled:cursor-not-allowed disabled:opacity-55 sm:text-[15px]"
                     />
                   </div>
 

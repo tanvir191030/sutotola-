@@ -635,7 +635,7 @@ export function LandingShell() {
                         if (formError) setFormError(null);
                       }}
                       placeholder={BN_COPY.entryModal.studentIdPlaceholder}
-                      className="h-11 w-full rounded-[12px] border border-[var(--line-soft)] bg-[var(--raised)] px-3.5 pr-10 text-sm font-medium text-[var(--text)] outline-none transition placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:bg-[var(--bg)]"
+                      className="h-11 w-full rounded-[12px] border border-[var(--line-soft)] bg-[var(--raised)] px-3.5 pr-10 text-[16px] font-medium text-[var(--text)] outline-none transition placeholder:text-[var(--muted)] focus:border-[var(--accent)] focus:bg-[var(--bg)] sm:text-sm"
                     />
                     {liveValidation?.valid && (
                       <CheckCircle2 className="pointer-events-none absolute top-1/2 right-3 h-4.5 w-4.5 -translate-y-1/2 text-[var(--accent)]" />
