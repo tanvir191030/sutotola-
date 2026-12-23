@@ -162,6 +162,8 @@ export function ChatScreen({
   const [reportOpen, setReportOpen] = useState(false);
   const [gamesOpen, setGamesOpen] = useState(false);
   const [hasUnreadGame, setHasUnreadGame] = useState(false);
+  const [activeGameLabel, setActiveGameLabel] = useState<string | null>(null);
+  const [gameEndSignal, setGameEndSignal] = useState(0);
   const [leaveArmed, setLeaveArmed] = useState(false);
   const [inputText, setInputText] = useState('');
   const [replyingTo, setReplyingTo] = useState<ReplySnapshot | null>(null);
@@ -187,6 +189,7 @@ export function ChatScreen({
     setReplyingTo(null);
     setActiveActionMsgId(null);
     setHasUnreadGame(false);
+    setActiveGameLabel(null);
     setGamesOpen(false);
     setLeaveArmed(false);
     setInputText('');
@@ -196,10 +199,16 @@ export function ChatScreen({
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages, peerTyping, peerDisconnected]);
 
-  // Notify if peer interacts in a mini-game while the drawer is closed
+  // Notify if peer interacts in a mini-game while the drawer is closed (ignore 'end')
   useEffect(() => {
     if (!lastGameEvent || lastGameEvent.seq === lastSeenGameSeqRef.current) return;
     lastSeenGameSeqRef.current = lastGameEvent.seq;
+    if (lastGameEvent.packet.action === 'end') {
+      setHasUnreadGame(false);
+      setActiveGameLabel(null);
+      setGamesOpen(false);
+      return;
+    }
     if (!gamesOpen) {
       setHasUnreadGame(true);
     }
@@ -546,12 +555,14 @@ export function ChatScreen({
                   className="relative flex h-9 w-9 cursor-pointer items-center justify-center rounded-[10px] text-[var(--text)] transition hover:bg-[var(--raised)] disabled:opacity-40"
                 >
                   <Gamepad2 className="h-4.5 w-4.5 text-[var(--accent)]" />
-                  {hasUnreadGame && (
+                  {hasUnreadGame ? (
                     <span className="absolute top-1.5 right-1.5 flex h-2.5 w-2.5">
                       <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75" />
                       <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-amber-500" />
                     </span>
-                  )}
+                  ) : activeGameLabel ? (
+                    <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-emerald-500" />
+                  ) : null}
                 </button>
 
                 {/* Mobile Theme / Report / Block Trigger (⋮) */}
@@ -927,14 +938,18 @@ export function ChatScreen({
             {/* Bottom Floating Pill Composer + Reply Bar + Game Invite + Toast */}
             <footer className="relative z-20 shrink-0 px-3 pt-1.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-4 sm:pb-4">
               <div className="mx-auto max-w-2xl space-y-2">
-                {/* Peer Mini-Game Activity Invite Pill */}
-                {hasUnreadGame && !gamesOpen && !peerDisconnected && (
+                {/* Minimized / Peer Active Mini-Game Bar (Resume anytime OR End Game completely) */}
+                {(hasUnreadGame || activeGameLabel) && !gamesOpen && !peerDisconnected && (
                   <div className="animate-bubble flex items-center justify-between gap-2 rounded-[14px] border border-[var(--accent)]/35 bg-[var(--bg)]/95 px-3.5 py-2 text-xs shadow-md backdrop-blur-xs">
-                    <div className="flex items-center gap-2 font-medium text-[var(--text)]">
+                    <div className="flex min-w-0 items-center gap-2 font-medium text-[var(--text)]">
                       <Gamepad2 className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-                      <span>{peerPersona} মিনি গেমে চাল দিয়েছে!</span>
+                      <span className="truncate">
+                        {hasUnreadGame
+                          ? `${peerPersona} মিনি গেমে চাল দিয়েছে!`
+                          : `${activeGameLabel} চলছে — আবার ফিরবে?`}
+                      </span>
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => {
@@ -943,13 +958,18 @@ export function ChatScreen({
                         }}
                         className="cursor-pointer rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[var(--accent-press)]"
                       >
-                        খেলো
+                        {hasUnreadGame ? 'খেলো' : 'ফিরো'}
                       </button>
                       <button
                         type="button"
-                        onClick={() => setHasUnreadGame(false)}
-                        aria-label="বন্ধ করুন"
-                        className="cursor-pointer p-0.5 text-[var(--second)] hover:text-[var(--text)]"
+                        onClick={() => {
+                          setHasUnreadGame(false);
+                          setActiveGameLabel(null);
+                          setGameEndSignal((n) => n + 1);
+                        }}
+                        title="খেলা শেষ করুন"
+                        aria-label="খেলা শেষ করুন"
+                        className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-lg bg-rose-500/12 text-[var(--danger)] transition hover:bg-rose-500/22"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
@@ -1085,11 +1105,18 @@ export function ChatScreen({
         peerName={peerPersona}
         peerDisconnected={peerDisconnected}
         lastGameEvent={lastGameEvent}
+        endSignal={gameEndSignal}
         onSendGameEvent={onSendGameEvent}
         onSendChatPrompt={(text) => {
           void onSendMessage(text);
         }}
-        onClose={() => setGamesOpen(false)}
+        onActiveGameChange={setActiveGameLabel}
+        onMinimize={() => setGamesOpen(false)}
+        onEndGame={() => {
+          setGamesOpen(false);
+          setHasUnreadGame(false);
+          setActiveGameLabel(null);
+        }}
       />
 
       {/* Report Confirmation Modal */}

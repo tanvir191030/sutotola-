@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Dices, Grid3X3, RotateCcw, Send, Sparkles, X } from 'lucide-react';
+import { Dices, Grid3X3, Minus, RotateCcw, Send, Sparkles, X } from 'lucide-react';
 import type { DispatchedGameEvent } from '@/hooks/useAnonymousChat';
 import type { MiniGameId } from '@/lib/matchmaking';
 import {
@@ -38,14 +38,23 @@ function checkWinner(board: CellValue[]): { winner: 'X' | 'O' | 'draw' | null; l
   return { winner: null, line: [] };
 }
 
+const GAME_LABELS_BN: Record<MiniGameId, string> = {
+  ttt: 'কাটাকুটি',
+  this_or_that: 'পছন্দ কুইজ',
+  truth_dare: 'সত্য/সাহস',
+};
+
 interface MiniGameDrawerProps {
   open: boolean;
   peerName: string;
   peerDisconnected: boolean;
   lastGameEvent: DispatchedGameEvent | null;
+  endSignal?: number;
   onSendGameEvent: (game: MiniGameId, action: string, payload?: Record<string, unknown>) => void;
   onSendChatPrompt: (text: string) => void;
-  onClose: () => void;
+  onActiveGameChange?: (label: string | null) => void;
+  onMinimize: () => void;
+  onEndGame: () => void;
 }
 
 export function MiniGameDrawer({
@@ -53,11 +62,15 @@ export function MiniGameDrawer({
   peerName,
   peerDisconnected,
   lastGameEvent,
+  endSignal = 0,
   onSendGameEvent,
   onSendChatPrompt,
-  onClose,
+  onActiveGameChange,
+  onMinimize,
+  onEndGame,
 }: MiniGameDrawerProps) {
   const [activeTab, setActiveTab] = useState<MiniGameId>('ttt');
+  const [gameSessionActive, setGameSessionActive] = useState(false);
 
   // --- Game 1: Tic-Tac-Toe (কাটাকুটি) ---
   const [board, setBoard] = useState<CellValue[]>(Array(9).fill(null));
@@ -84,8 +97,60 @@ export function MiniGameDrawer({
   const [customTdError, setCustomTdError] = useState<string | null>(null);
 
   const lastHandledSeqRef = useRef<number>(0);
+  const lastEndSignalRef = useRef<number>(endSignal);
 
   const tttResult = checkWinner(board);
+
+  function resetAllGameStates() {
+    roundScoredRef.current = false;
+    setBoard(Array(9).fill(null));
+    setMySymbol(null);
+    setTurn('X');
+    setTttScores({ self: 0, peer: 0 });
+    setTotIdx(0);
+    setTotSelfPick(null);
+    setTotPeerPick(null);
+    setTotStats({ matches: 0, total: 0 });
+    totScoredIdxRef.current = -1;
+    setTdCard(null);
+    setCustomTdText('');
+    setCustomTdError(null);
+    setGameSessionActive(false);
+  }
+
+  // Mark session active whenever drawer is opened so minimizing allows jumping right back in
+  useEffect(() => {
+    if (open) {
+      setGameSessionActive(true);
+    }
+  }, [open]);
+
+  // Allow Escape key to minimize back to chat cleanly
+  useEffect(() => {
+    if (!open) return;
+    function handleKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        onMinimize();
+      }
+    }
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [open, onMinimize]);
+
+  // Report active minimized game label to ChatScreen
+  useEffect(() => {
+    onActiveGameChange?.(gameSessionActive ? GAME_LABELS_BN[activeTab] : null);
+  }, [activeTab, gameSessionActive, onActiveGameChange]);
+
+  // Handle external End Game click from ChatScreen's minimized bar
+  useEffect(() => {
+    if (endSignal !== lastEndSignalRef.current) {
+      lastEndSignalRef.current = endSignal;
+      const endedTab = activeTab;
+      resetAllGameStates();
+      onSendGameEvent(endedTab, 'end');
+    }
+  }, [activeTab, endSignal, onSendGameEvent]);
 
   // Update Tic-Tac-Toe scores once per finished round
   useEffect(() => {
@@ -117,6 +182,13 @@ export function MiniGameDrawer({
     lastHandledSeqRef.current = lastGameEvent.seq;
 
     const { game, action, payload } = lastGameEvent.packet;
+
+    if (action === 'end') {
+      resetAllGameStates();
+      return;
+    }
+
+    setGameSessionActive(true);
 
     if (game === 'ttt') {
       setActiveTab('ttt');
@@ -258,6 +330,13 @@ export function MiniGameDrawer({
     });
   }
 
+  function handleEndAndClose() {
+    const endedTab = activeTab;
+    resetAllGameStates();
+    onSendGameEvent(endedTab, 'end');
+    onEndGame();
+  }
+
   const currentTot = THIS_OR_THAT_QUESTIONS[totIdx % THIS_OR_THAT_QUESTIONS.length];
   const isMyTttTurn = !tttResult.winner && (mySymbol === null || turn === mySymbol);
   const compatPct =
@@ -270,36 +349,56 @@ export function MiniGameDrawer({
       aria-label={BN_COPY.chat.gamesTitle}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       style={{ backgroundColor: 'var(--backdrop)' }}
-      onClick={onClose}
+      onClick={onMinimize}
     >
       <div
-        className="editorial-card animate-bubble relative max-h-[88dvh] w-full max-w-[24.5rem] overflow-y-auto rounded-[20px] p-5"
+        className="editorial-card animate-bubble relative flex max-h-[88dvh] w-full max-w-[24.5rem] flex-col overflow-hidden rounded-[20px]"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <div className="mb-3.5 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--accent)]/15 text-[var(--accent)]">
+        {/* Fixed Top Header (Always Accessible on Mobile & Desktop!) */}
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--line-soft)] bg-[var(--bg)] px-4 py-3.5 sm:px-5">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--accent)]/15 text-[var(--accent)]">
               <Sparkles className="h-4 w-4" />
             </span>
-            <div>
-              <h2 className="text-base font-semibold text-[var(--text)]">
+            <div className="min-w-0">
+              <h2 className="truncate text-[15px] font-semibold text-[var(--text)]">
                 {BN_COPY.chat.gamesTitle}
               </h2>
-              <p className="text-[11px] text-[var(--second)]">
+              <p className="truncate text-[11px] text-[var(--second)]">
                 {peerName}-এর সাথে লাইভ খেলা
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={BN_COPY.entryModal.closeAria}
-            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-[var(--raised)] text-[var(--second)] hover:text-[var(--text)]"
-          >
-            <X className="h-4 w-4" />
-          </button>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {/* Minimize Button: Back to chat, keep game running! */}
+            <button
+              type="button"
+              onClick={onMinimize}
+              title="চ্যাটে ফিরো (খেলা চালু থাকবে)"
+              aria-label="মিনিমাইজ করে চ্যাটে ফিরুন"
+              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-[10px] bg-[var(--raised)] px-2.5 text-[11px] font-semibold text-[var(--text)] transition hover:bg-[var(--press)]"
+            >
+              <Minus className="h-3.5 w-3.5" />
+              <span>চ্যাটে ফিরো</span>
+            </button>
+
+            {/* End / Close Button: Permanently end & reset game */}
+            <button
+              type="button"
+              onClick={handleEndAndClose}
+              title="খেলা শেষ করে বন্ধ করুন"
+              aria-label="খেলা শেষ করুন"
+              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-[10px] bg-rose-500/12 text-[var(--danger)] transition hover:bg-rose-500/22"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
+
+        {/* Scrollable Game Body */}
+        <div className="chat-scroll flex-1 overflow-y-auto p-4 sm:p-5">
 
         {/* 3 Mini-Game Tabs */}
         <div className="mb-4 grid grid-cols-3 gap-1 rounded-[12px] bg-[var(--raised)] p-1 text-xs font-semibold">
@@ -552,7 +651,7 @@ export function MiniGameDrawer({
                     onSendChatPrompt(
                       `${tdCard.card.kind === 'truth' ? '[সত্য]' : '[সাহস]'} ${tdCard.card.text}`
                     );
-                    onClose();
+                    onMinimize();
                   }}
                   className="mt-3 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[10px] bg-[var(--bg)] px-3 text-xs font-semibold text-[var(--text)] transition hover:bg-[var(--press)]"
                 >
@@ -635,6 +734,7 @@ export function MiniGameDrawer({
             </form>
           </div>
         )}
+        </div>
       </div>
     </div>
   );
