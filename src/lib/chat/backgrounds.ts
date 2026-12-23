@@ -72,6 +72,10 @@ export const CHAT_BACKGROUNDS: readonly ChatBackgroundPreset[] = [
 
 const VALID_IDS = new Set<string>(CHAT_BACKGROUNDS.map((b) => b.id));
 
+export function isValidChatBackgroundId(id: unknown): id is ChatBackgroundId {
+  return typeof id === 'string' && VALID_IDS.has(id);
+}
+
 export function getChatBackgroundPreset(id: ChatBackgroundId): ChatBackgroundPreset {
   return CHAT_BACKGROUNDS.find((b) => b.id === id) ?? CHAT_BACKGROUNDS[1];
 }

@@ -79,6 +79,12 @@ export interface GameEventPacket {
   ts: number;
 }
 
+export interface ThemeChangePacket {
+  from: string;
+  themeId: string;
+  ts: number;
+}
+
 export interface MatchmakingCallbacks {
   onOnlineCountChange: (count: number) => void;
   onMatched: (peer: MatchedPeerInfo) => void;
@@ -86,6 +92,7 @@ export interface MatchmakingCallbacks {
   onMessagesSeen: (packet: MessageSeenPacket) => void;
   onMessageReaction: (packet: MessageReactionPacket) => void;
   onGameEvent: (packet: GameEventPacket) => void;
+  onThemeChange: (packet: ThemeChangePacket) => void;
   onPeerTyping: (isTyping: boolean) => void;
   onPeerDisconnected: (reason: 'skip' | 'exit' | 'timeout' | 'banned') => void;
   onMoodRelaxed?: () => void;
@@ -938,6 +945,14 @@ export class MatchmakingEngine {
         this.resolvePendingRejoin(true);
         this.callbacks.onGameEvent(data);
       })
+      .on('broadcast', { event: 'THEME_CHANGE' }, ({ payload }) => {
+        if (!this.inRoom) return;
+        const data = payload as ThemeChangePacket;
+        if (!data || data.from === this.sessionId || !data.themeId) return;
+        this.lastPeerActivityAt = Date.now();
+        this.resolvePendingRejoin(true);
+        this.callbacks.onThemeChange(data);
+      })
       .on('broadcast', { event: 'HEARTBEAT' }, () => {
         if (this.inRoom) {
           this.lastPeerActivityAt = Date.now();
@@ -1116,6 +1131,19 @@ export class MatchmakingEngine {
         payload,
         ts: Date.now(),
       } satisfies GameEventPacket,
+    });
+  }
+
+  public sendThemeChange(themeId: string): void {
+    if (!this.inRoom || !this.roomChannel) return;
+    void this.roomChannel.send({
+      type: 'broadcast',
+      event: 'THEME_CHANGE',
+      payload: {
+        from: this.sessionId,
+        themeId,
+        ts: Date.now(),
+      } satisfies ThemeChangePacket,
     });
   }
 

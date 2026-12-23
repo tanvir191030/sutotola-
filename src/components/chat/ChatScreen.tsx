@@ -38,10 +38,7 @@ import type {
   ReplySnapshot,
 } from '@/hooks/useAnonymousChat';
 import {
-  DEFAULT_CHAT_BG,
   getChatBackgroundPreset,
-  readSavedChatBackground,
-  saveChatBackground,
   type ChatBackgroundId,
 } from '@/lib/chat/backgrounds';
 import {
@@ -66,9 +63,11 @@ interface ChatScreenProps {
   peerDisconnected: boolean;
   toast: ChatToast | null;
   soundEnabled: boolean;
+  backgroundId: ChatBackgroundId;
   lastGameEvent: DispatchedGameEvent | null;
   isPreviewMode: boolean;
   onToggleSound: () => void;
+  onSelectBackground: (id: ChatBackgroundId) => void;
   onSendMessage: (text: string, replyTo?: ReplySnapshot) => Promise<boolean>;
   onReactToMessage: (messageId: string, emoji: string) => void;
   onSendGameEvent: (game: MiniGameId, action: string, payload?: Record<string, unknown>) => void;
@@ -137,9 +136,11 @@ export function ChatScreen({
   peerDisconnected,
   toast,
   soundEnabled,
+  backgroundId,
   lastGameEvent,
   isPreviewMode,
   onToggleSound,
+  onSelectBackground,
   onSendMessage,
   onReactToMessage,
   onSendGameEvent,
@@ -157,7 +158,6 @@ export function ChatScreen({
   const { light } = useTheme();
   const isNight = light === 'night';
 
-  const [backgroundId, setBackgroundId] = useState<ChatBackgroundId>(DEFAULT_CHAT_BG);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [gamesOpen, setGamesOpen] = useState(false);
@@ -181,10 +181,6 @@ export function ChatScreen({
 
   const activePreset = getChatBackgroundPreset(backgroundId);
   const chatAccent = isNight ? activePreset.accentNight : activePreset.accentDay;
-
-  useEffect(() => {
-    setBackgroundId(readSavedChatBackground());
-  }, []);
 
   // Reset per-conversation UI states whenever matched with a new stranger
   useEffect(() => {
@@ -217,8 +213,7 @@ export function ChatScreen({
   }, []);
 
   function handleSelectBackground(id: ChatBackgroundId) {
-    setBackgroundId(id);
-    saveChatBackground(id);
+    onSelectBackground(id);
   }
 
   function handleLeaveTap() {

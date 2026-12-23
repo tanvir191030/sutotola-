@@ -18,6 +18,14 @@ import {
   isSupabaseRealtimeConfigured,
 } from '@/lib/supabase/client';
 import {
+  DEFAULT_CHAT_BG,
+  getChatBackgroundPreset,
+  isValidChatBackgroundId,
+  readSavedChatBackground,
+  saveChatBackground,
+  type ChatBackgroundId,
+} from '@/lib/chat/backgrounds';
+import {
   playGameSound,
   playMatchSound,
   playMessageSound,
@@ -75,6 +83,7 @@ interface StoredActiveChat {
   myFilter: FilterPreference;
   myMood: ChatMood;
   myTicket?: string;
+  chatBackgroundId?: ChatBackgroundId;
   savedAt: number;
 }
 
@@ -240,6 +249,7 @@ export function useAnonymousChat() {
   const [activeMood, setActiveMood] = useState<ChatMood>('any');
   const [moodRelaxed, setMoodRelaxed] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
+  const [chatBackgroundId, setChatBackgroundId] = useState<ChatBackgroundId>(DEFAULT_CHAT_BG);
   const [lastGameEvent, setLastGameEvent] = useState<DispatchedGameEvent | null>(null);
 
   const visitorIdRef = useRef<string>('');
@@ -275,6 +285,14 @@ export function useAnonymousChat() {
     const enabled = readSoundEnabled();
     soundEnabledRef.current = enabled;
     setSoundEnabled(enabled);
+    setChatBackgroundId(readSavedChatBackground());
+  }, []);
+
+  const changeChatBackground = useCallback((id: ChatBackgroundId) => {
+    if (!isValidChatBackgroundId(id)) return;
+    setChatBackgroundId(id);
+    saveChatBackground(id);
+    engineRef.current?.sendThemeChange(id);
   }, []);
 
   const toggleSound = useCallback(() => {
@@ -337,10 +355,11 @@ export function useAnonymousChat() {
         myFilter: activeFilterRef.current,
         myMood: activeMoodRef.current,
         myTicket: activeTicketRef.current,
+        chatBackgroundId,
         savedAt: Date.now(),
       });
     }
-  }, [phase, peer, messages]);
+  }, [phase, peer, messages, chatBackgroundId]);
 
   // Keep snapshot timestamp fresh during active chat so reloads always find a valid window
   useEffect(() => {
@@ -354,11 +373,12 @@ export function useAnonymousChat() {
         myFilter: activeFilterRef.current,
         myMood: activeMoodRef.current,
         myTicket: activeTicketRef.current,
+        chatBackgroundId,
         savedAt: Date.now(),
       });
     }, 5000);
     return () => clearInterval(interval);
-  }, [phase, peer, messages]);
+  }, [phase, peer, messages, chatBackgroundId]);
 
   // Verify peer's server-signed verified ticket (anti-spoofing)
   const verifyPeerTicketIfClaimed = useCallback(async (matchedPeer: MatchedPeerInfo) => {
@@ -466,6 +486,7 @@ export function useAnonymousChat() {
             setMessages([]);
             setPeerTyping(false);
             setLastGameEvent(null);
+            setChatBackgroundId(readSavedChatBackground());
             setPeer(matchedPeer);
             setPhase('connected');
             playMatchSound(soundEnabledRef.current);
@@ -563,6 +584,12 @@ export function useAnonymousChat() {
             setLastGameEvent({ seq: gameSeqRef.current, packet });
             playGameSound(soundEnabledRef.current);
           },
+          onThemeChange: (packet) => {
+            if (cancelled || !isValidChatBackgroundId(packet.themeId)) return;
+            setChatBackgroundId(packet.themeId);
+            const preset = getChatBackgroundPreset(packet.themeId);
+            showToast(`সঙ্গী চ্যাটের থিম বদলে “${preset.title}” করেছে ✨`, 'success');
+          },
           onPeerTyping: (typing) => {
             if (!cancelled) setPeerTyping(typing);
           },
@@ -603,6 +630,9 @@ export function useAnonymousChat() {
         activeMoodRef.current = stored.myMood;
         activeTicketRef.current = stored.myTicket;
         setActiveMood(stored.myMood);
+        if (stored.chatBackgroundId && isValidChatBackgroundId(stored.chatBackgroundId)) {
+          setChatBackgroundId(stored.chatBackgroundId);
+        }
         setPeer(stored.peer);
         setMessages(stored.messages);
         setPhase('connected');
@@ -1192,8 +1222,10 @@ export function useAnonymousChat() {
     peerTyping,
     toast,
     soundEnabled,
+    chatBackgroundId,
     lastGameEvent,
     toggleSound,
+    changeChatBackground,
     showToast,
     dismissToast,
     startSearch,

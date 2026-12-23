@@ -348,9 +348,11 @@ export function LandingShell() {
         peerDisconnected={chat.phase === 'disconnected'}
         toast={chat.toast}
         soundEnabled={chat.soundEnabled}
+        backgroundId={chat.chatBackgroundId}
         lastGameEvent={chat.lastGameEvent}
         isPreviewMode={!chat.isRealtimeEnabled}
         onToggleSound={chat.toggleSound}
+        onSelectBackground={chat.changeChatBackground}
         onSendMessage={chat.sendMessage}
         onReactToMessage={chat.reactToMessage}
         onSendGameEvent={chat.sendGameEvent}
