@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from 'next';
-import { Hind_Siliguri, Poppins } from 'next/font/google';
+import { Noto_Sans_Bengali, Poppins } from 'next/font/google';
 import { ThemeProvider } from '@/components/providers/ThemeProvider';
 import './globals.css';
 
@@ -10,10 +10,10 @@ const poppins = Poppins({
   display: 'swap',
 });
 
-const hindSiliguri = Hind_Siliguri({
+const notoSansBengali = Noto_Sans_Bengali({
   subsets: ['bengali', 'latin'],
   weight: ['400', '500', '600', '700'],
-  variable: '--font-hind-siliguri',
+  variable: '--font-noto-bengali',
   display: 'swap',
 });
 
@@ -90,7 +90,7 @@ export default function RootLayout({
     <html
       lang="bn"
       data-light="night"
-      className={`dark ${poppins.variable} ${hindSiliguri.variable}`}
+      className={`dark ${notoSansBengali.variable} ${poppins.variable}`}
       suppressHydrationWarning
     >
       <head>

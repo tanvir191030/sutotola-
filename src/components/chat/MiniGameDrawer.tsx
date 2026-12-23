@@ -11,6 +11,7 @@ import {
   toBengaliDigits,
   type TruthDareCard,
 } from '@/lib/i18n/bn';
+import { inspectMessage } from '@/lib/securityFilter';
 
 type CellValue = 'X' | 'O' | null;
 
@@ -73,9 +74,14 @@ export function MiniGameDrawer({
   const totScoredIdxRef = useRef<number>(-1);
 
   // --- Game 3: Truth or Dare (সত্য না সাহস) ---
-  const [tdCard, setTdCard] = useState<{ card: TruthDareCard; drawnBy: 'self' | 'peer' } | null>(
-    null
-  );
+  const [tdCard, setTdCard] = useState<{
+    card: TruthDareCard;
+    drawnBy: 'self' | 'peer';
+    isCustom?: boolean;
+  } | null>(null);
+  const [customTdKind, setCustomTdKind] = useState<'truth' | 'dare'>('truth');
+  const [customTdText, setCustomTdText] = useState('');
+  const [customTdError, setCustomTdError] = useState<string | null>(null);
 
   const lastHandledSeqRef = useRef<number>(0);
 
@@ -156,7 +162,18 @@ export function MiniGameDrawer({
       if (action === 'draw' && typeof payload?.cardId === 'string') {
         const found = TRUTH_DARE_DECK.find((c) => c.id === payload.cardId);
         if (found) {
-          setTdCard({ card: found, drawnBy: 'peer' });
+          setTdCard({ card: found, drawnBy: 'peer', isCustom: false });
+        }
+      } else if (action === 'custom' && typeof payload?.text === 'string') {
+        const cleanText = payload.text.trim();
+        const check = inspectMessage(cleanText);
+        if (check.allowed) {
+          const kind = payload.kind === 'dare' ? 'dare' : 'truth';
+          setTdCard({
+            card: { id: `custom-${Date.now()}`, kind, text: cleanText },
+            drawnBy: 'peer',
+            isCustom: true,
+          });
         }
       }
     }
@@ -208,10 +225,37 @@ export function MiniGameDrawer({
 
   function handleDrawTruthDare(kind: 'truth' | 'dare') {
     if (peerDisconnected) return;
+    setCustomTdError(null);
     const pool = TRUTH_DARE_DECK.filter((c) => c.kind === kind && c.id !== tdCard?.card.id);
     const picked = pool[Math.floor(Math.random() * pool.length)] ?? TRUTH_DARE_DECK[0];
-    setTdCard({ card: picked, drawnBy: 'self' });
+    setTdCard({ card: picked, drawnBy: 'self', isCustom: false });
     onSendGameEvent('truth_dare', 'draw', { cardId: picked.id });
+  }
+
+  function handleSendCustomTruthDare(e: React.FormEvent) {
+    e.preventDefault();
+    if (peerDisconnected) return;
+    const trimmed = customTdText.trim();
+    if (trimmed.length === 0) return;
+
+    const check = inspectMessage(trimmed);
+    if (!check.allowed) {
+      setCustomTdError(check.warningBn ?? 'এই প্রশ্নটি পাঠানো যাবে না।');
+      return;
+    }
+
+    setCustomTdError(null);
+    const customCard: TruthDareCard = {
+      id: `custom-${Date.now()}`,
+      kind: customTdKind,
+      text: trimmed,
+    };
+    setTdCard({ card: customCard, drawnBy: 'self', isCustom: true });
+    setCustomTdText('');
+    onSendGameEvent('truth_dare', 'custom', {
+      kind: customTdKind,
+      text: trimmed,
+    });
   }
 
   const currentTot = THIS_OR_THAT_QUESTIONS[totIdx % THIS_OR_THAT_QUESTIONS.length];
@@ -488,10 +532,17 @@ export function MiniGameDrawer({
                       : 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
                   }`}
                 >
+                  {tdCard.isCustom ? 'নিজস্ব ' : ''}
                   {tdCard.card.kind === 'truth' ? 'সত্য কার্ড' : 'সাহস কার্ড'} •{' '}
-                  {tdCard.drawnBy === 'self' ? 'তুমি তুলেছো' : 'সঙ্গী তুলেছে'}
+                  {tdCard.drawnBy === 'self'
+                    ? tdCard.isCustom
+                      ? 'তুমি পাঠিয়েছো'
+                      : 'তুমি তুলেছো'
+                    : tdCard.isCustom
+                      ? 'সঙ্গী পাঠিয়েছে'
+                      : 'সঙ্গী তুলেছে'}
                 </span>
-                <p className="mt-2.5 text-sm font-medium leading-[1.65] text-[var(--text)]">
+                <p className="mt-2.5 text-sm font-medium leading-[1.65] [overflow-wrap:anywhere] text-[var(--text)]">
                   {tdCard.card.text}
                 </p>
                 <button
@@ -510,10 +561,78 @@ export function MiniGameDrawer({
                 </button>
               </div>
             ) : (
-              <p className="rounded-[14px] bg-[var(--raised)] px-4 py-6 text-center text-xs leading-relaxed text-[var(--second)]">
-                উপরের যেকোনো একটি বাটনে চাপো — কার্ডটি দুজনের স্ক্রিনেই সাথে সাথে চলে যাবে!
+              <p className="rounded-[14px] bg-[var(--raised)] px-4 py-5 text-center text-xs leading-relaxed text-[var(--second)]">
+                র‍্যান্ডম কার্ড তুলতে ওপরের বাটনে চাপো, অথবা নিচে নিজের প্রশ্ন লিখে সঙ্গীকে পাঠাও!
               </p>
             )}
+
+            {/* Custom Truth / Dare Question Composer */}
+            <form
+              onSubmit={handleSendCustomTruthDare}
+              className="space-y-2 rounded-[14px] border border-[var(--line-soft)] bg-[var(--raised)]/65 p-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11.5px] font-semibold text-[var(--text)]">
+                  নিজের প্রশ্ন / চ্যালেঞ্জ পাঠাও
+                </span>
+                <div className="inline-flex rounded-lg bg-[var(--bg)] p-0.5 text-[11px] font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setCustomTdKind('truth')}
+                    className={`cursor-pointer rounded-md px-2 py-0.5 transition ${
+                      customTdKind === 'truth'
+                        ? 'bg-[var(--accent)] text-white'
+                        : 'text-[var(--second)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    সত্য
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCustomTdKind('dare')}
+                    className={`cursor-pointer rounded-md px-2 py-0.5 transition ${
+                      customTdKind === 'dare'
+                        ? 'bg-amber-600 text-white'
+                        : 'text-[var(--second)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    সাহস
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  disabled={peerDisconnected}
+                  value={customTdText}
+                  onChange={(e) => {
+                    setCustomTdText(e.target.value);
+                    if (customTdError) setCustomTdError(null);
+                  }}
+                  placeholder={
+                    customTdKind === 'truth'
+                      ? 'তোমার সত্যের প্রশ্ন লিখো...'
+                      : 'তোমার সাহসের চ্যালেঞ্জ লিখো...'
+                  }
+                  className="h-9 min-w-0 flex-1 rounded-[10px] border border-[var(--line-soft)] bg-[var(--bg)] px-3 text-xs text-[var(--text)] outline-none placeholder:text-[var(--muted)] focus:border-[var(--accent)] disabled:opacity-50"
+                />
+                <button
+                  type="submit"
+                  disabled={peerDisconnected || customTdText.trim().length === 0}
+                  className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 rounded-[10px] bg-[var(--accent)] px-3 text-xs font-semibold text-white transition hover:bg-[var(--accent-press)] disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>পাঠাও</span>
+                </button>
+              </div>
+
+              {customTdError && (
+                <p role="alert" className="text-[11px] font-medium text-[var(--danger)]">
+                  {customTdError}
+                </p>
+              )}
+            </form>
           </div>
         )}
       </div>

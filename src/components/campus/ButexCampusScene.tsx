@@ -382,7 +382,7 @@ function ButexTontuBus({ isNight, mirrored = false }: { isNight: boolean; mirror
         fontWeight="700"
         letterSpacing="0.3"
         transform={mirrored ? 'translate(176 0) scale(-1 1)' : undefined}
-        style={{ fontFamily: 'var(--font-hind-siliguri), var(--font-poppins), sans-serif' }}
+        style={{ fontFamily: 'var(--font-noto-bengali), var(--font-poppins), sans-serif' }}
       >
         তন্তু • BUTEX
       </text>
